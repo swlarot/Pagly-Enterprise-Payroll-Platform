@@ -6,6 +6,7 @@ import { NOMBRES_MES, formatear } from '../../utils/periodos';
 import { cuatrimestreDe } from '../../utils/decimo';
 import DatePicker from '../ui/DatePicker';
 import TablaDecimo from './TablaDecimo';
+import { listaAjustesPersona, faltaMotivo } from '../../utils/decimo';
 
 // ============================================================
 // Crear una partida de décimo en el mes, sin modal. El cuatrimestre se
@@ -24,6 +25,7 @@ export default function NuevaPartidaInline({ anio, mes, onCreada }) {
   const [pago, setPago] = useState(formatear(anio, mesPago, 15));
   const [preview, setPreview] = useState(null);
   const [ajustes, setAjustes] = useState({});
+  const [ajustesPersona, setAjustesPersona] = useState({}); // empId → { monto, motivo }
   const [cargando, setCargando] = useState(false);
   const [creando, setCreando] = useState(false);
 
@@ -33,6 +35,7 @@ export default function NuevaPartidaInline({ anio, mes, onCreada }) {
     setPago(formatear(anio, mesPago, 15));
     setPreview(null);
     setAjustes({});
+    setAjustesPersona({});
   }, [anio, mesPago, sugerido]);
 
   const invalido = !desde || !hasta || hasta <= desde || !pago;
@@ -44,12 +47,13 @@ export default function NuevaPartidaInline({ anio, mes, onCreada }) {
     return { empleadoId, anio: a, mes: m, monto: Number(monto) || 0 };
   });
 
-  const previsualizar = async (conAjustes = ajustes) => {
+  const previsualizar = async (conAjustes = ajustes, conPersona = ajustesPersona) => {
     if (invalido) return;
     try {
       setCargando(true);
       setPreview(await api.post('/api/decimo/previsualizar', {
         periodoDesde: desde, periodoHasta: hasta, fechaPago: pago, ajustes: listaAjustes(conAjustes),
+        ajustesPersona: listaAjustesPersona(conPersona),
       }));
     } catch (e) {
       toast.error(e.message || 'No se pudo previsualizar el décimo');
@@ -73,14 +77,27 @@ export default function NuevaPartidaInline({ anio, mes, onCreada }) {
     cambiarMes.t = setTimeout(() => previsualizar(siguiente), 600);
   };
 
+  const cambiarAjuste = (empleadoId, campo, valor) => {
+    const actual = ajustesPersona[empleadoId] ?? { monto: 0, motivo: '' };
+    const siguiente = { ...ajustesPersona, [empleadoId]: { ...actual, [campo]: valor } };
+    setAjustesPersona(siguiente);
+    if (campo === 'monto') {
+      clearTimeout(cambiarAjuste.t);
+      cambiarAjuste.t = setTimeout(() => previsualizar(ajustes, siguiente), 600);
+    }
+  };
+  const sinMotivo = faltaMotivo(ajustesPersona);
+
   const crear = async () => {
     if (invalido) return;
     try {
       setCreando(true);
       const p = await api.post('/api/decimo', { periodoDesde: desde, periodoHasta: hasta, fechaPago: pago });
-      const r = await api.post(`/api/decimo/${p.id}/calcular`, { ajustes: listaAjustes(ajustes) });
+      const r = await api.post(`/api/decimo/${p.id}/calcular`, {
+        ajustes: listaAjustes(ajustes), ajustesPersona: listaAjustesPersona(ajustesPersona),
+      });
       toast.success(`Partida ${p.numero} creada · ${r.message}`, { duration: 5000 });
-      setPreview(null); setAjustes({});
+      setPreview(null); setAjustes({}); setAjustesPersona({});
       onCreada?.(p, fueraDelMes ? { anio: Number(pago.slice(0, 4)), mes: mesDePago } : null);
     } catch (e) {
       toast.error(e.message || 'No se pudo crear la partida');
@@ -120,7 +137,8 @@ export default function NuevaPartidaInline({ anio, mes, onCreada }) {
         {preview && (
           <button
             onClick={crear}
-            disabled={invalido || creando}
+            disabled={invalido || creando || sinMotivo}
+            title={sinMotivo ? 'Falta el motivo de un ajuste' : undefined}
             className="h-[34px] flex items-center gap-2 px-4 bg-primary-600 hover:bg-primary-700 disabled:opacity-50 text-white rounded-lg text-sm font-medium"
           >
             {creando ? <Loader2 className="w-4 h-4 animate-spin" /> : (fueraDelMes ? <ArrowRight className="w-4 h-4" /> : <Plus className="w-4 h-4" />)}
@@ -138,10 +156,12 @@ export default function NuevaPartidaInline({ anio, mes, onCreada }) {
       {preview && (
         <div className="mt-3 border border-navy-700 rounded-lg overflow-hidden">
           <div className={cargando ? 'opacity-50 transition-opacity' : 'transition-opacity'} aria-busy={cargando || undefined}>
-            <TablaDecimo preview={preview} editable onMes={cambiarMes} />
+            <TablaDecimo preview={preview} editable onMes={cambiarMes} ajustesPersona={ajustesPersona} onAjuste={cambiarAjuste} />
           </div>
           <p className="px-4 py-2 text-xs text-gray-500 border-t border-navy-700">
             Nada de esto está guardado todavía. Los meses que escribas quedarán como devengado del empleado al crear la partida.
+            {' '}Un ajuste por persona necesita su motivo.
+            {sinMotivo && <span className="text-amber-300"> Falta el motivo de un ajuste.</span>}
           </p>
         </div>
       )}

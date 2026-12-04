@@ -10,6 +10,10 @@ import { formatCurrency } from '../../utils/currency';
 // qué planilla sale). Un mes importado, escrito a mano o sin datos es
 // editable mientras la partida no esté pagada: es el «agregar el mes a
 // mano» de los meses en que no hubo planilla.
+//
+// «Sin desc.» es la parte del décimo que sale de lo pagado en planillas sin
+// deducciones (va sin CSS, SE ni ISR). «Ajuste» es un monto por persona con su
+// motivo, para pagar lo que la empresa decidió (lleva los descuentos del décimo).
 // ============================================================
 
 const NOMBRE_MES = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
@@ -22,7 +26,7 @@ const ORIGEN = {
   SinDatos: { etiqueta: 'sin datos', cls: 'text-gray-500' },
 };
 
-export default function TablaDecimo({ preview, editable, onMes }) {
+export default function TablaDecimo({ preview, editable, onMes, ajustesPersona = {}, onAjuste }) {
   const empleados = preview?.empleados ?? [];
   if (empleados.length === 0) {
     return <div className="px-4 py-10 text-center text-sm text-gray-400">Sin empleados activos para este período.</div>;
@@ -32,6 +36,10 @@ export default function TablaDecimo({ preview, editable, onMes }) {
   const columnas = empleados[0].meses ?? [];
   const suma = (k) => empleados.reduce((s, e) => s + (e[k] || 0), 0);
   const sumaMes = (i) => empleados.reduce((s, e) => s + (e.meses?.[i]?.monto || 0), 0);
+  const haySinDed = empleados.some(e => (e.decimoSinDeducciones || 0) > 0);
+  const ajusteDe = (e) => ajustesPersona[e.empleadoId] ?? { monto: e.ajusteManual || 0, motivo: e.motivoAjuste || '' };
+  const editaAjustes = editable && !!onAjuste;
+  const muestraAjuste = editaAjustes || empleados.some(e => (e.ajusteManual || 0) !== 0);
 
   return (
     <div>
@@ -55,8 +63,10 @@ export default function TablaDecimo({ preview, editable, onMes }) {
                 </th>
               ))}
               <th className="text-right py-2.5 px-3 text-[11px] font-semibold text-gray-400 uppercase">Devengado</th>
+              {haySinDed && <th className="text-right py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase" title="Sale de lo pagado en planillas sin deducciones: va sin CSS, SE ni ISR">Sin desc.</th>}
+              {muestraAjuste && <th className="text-right py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase" title="Monto por persona con su motivo; lleva los descuentos del décimo">Ajuste</th>}
               <th className="text-right py-2.5 px-3 text-[11px] font-semibold text-primary-300 uppercase" title="Devengado ÷ 12">Décimo</th>
-              <th className="text-right py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase" title="7.25 % sobre el décimo">CSS</th>
+              <th className="text-right py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase" title="7.25 % sobre la parte con descuentos">CSS</th>
               <th className="text-right py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase">SE</th>
               <th className="text-right py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase">ISR</th>
               <th className="text-right py-2.5 px-3 text-[11px] font-semibold text-gray-400 uppercase">Neto</th>
@@ -94,6 +104,41 @@ export default function TablaDecimo({ preview, editable, onMes }) {
                   );
                 })}
                 <td className="py-2 px-3 text-right font-mono text-gray-200">{fmt(e.totalDevengado)}</td>
+                {haySinDed && <td className="py-2 px-2 text-right font-mono text-gray-400">{fmt(e.decimoSinDeducciones || 0)}</td>}
+                {muestraAjuste && (() => {
+                  const a = ajusteDe(e);
+                  const falta = Number(a.monto) !== 0 && !String(a.motivo || '').trim();
+                  if (!editaAjustes) {
+                    return (
+                      <td className="py-2 px-2 text-right font-mono text-amber-200" title={e.motivoAjuste || ''}>
+                        {Number(e.ajusteManual || 0) !== 0 ? fmt(e.ajusteManual) : '—'}
+                      </td>
+                    );
+                  }
+                  return (
+                    <td className="py-1.5 px-1.5 text-right align-top">
+                      <input
+                        type="number" step="0.01"
+                        aria-label={`Ajuste del décimo de ${e.nombreCompleto}`}
+                        value={a.monto}
+                        onChange={ev => onAjuste(e.empleadoId, 'monto', ev.target.value)}
+                        onFocus={ev => ev.target.select()}
+                        className="w-[84px] px-2 py-1.5 bg-navy-800 border border-navy-600 rounded-md text-sm text-right font-mono text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+                      />
+                      {Number(a.monto) !== 0 && (
+                        <input
+                          type="text" maxLength={300}
+                          aria-label={`Motivo del ajuste de ${e.nombreCompleto}`}
+                          aria-invalid={falta || undefined}
+                          placeholder="Motivo (obligatorio)"
+                          value={a.motivo}
+                          onChange={ev => onAjuste(e.empleadoId, 'motivo', ev.target.value)}
+                          className={`mt-1 block w-[180px] ml-auto px-2 py-1 bg-navy-800 border rounded-md text-xs text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500 ${falta ? 'border-amber-500/60' : 'border-navy-600'}`}
+                        />
+                      )}
+                    </td>
+                  );
+                })()}
                 <td className="py-2 px-3 text-right font-mono font-semibold text-primary-300">{fmt(e.montoDecimo)}</td>
                 <td className="py-2 px-2 text-right font-mono text-gray-400">{fmt(e.cssEmpleado)}</td>
                 <td className="py-2 px-2 text-right font-mono text-gray-400">{fmt(e.seEmpleado)}</td>
@@ -109,6 +154,8 @@ export default function TablaDecimo({ preview, editable, onMes }) {
                 <td key={`t-${m.anio}-${m.mes}`} className="py-2.5 px-2 text-right font-mono text-xs font-bold text-gray-300">{sumaMes(i).toFixed(2)}</td>
               ))}
               <td className="py-2.5 px-3 text-right font-mono font-bold text-gray-100">{fmt(suma('totalDevengado'))}</td>
+              {haySinDed && <td className="py-2.5 px-2 text-right font-mono font-bold text-gray-300">{fmt(suma('decimoSinDeducciones'))}</td>}
+              {muestraAjuste && <td className="py-2.5 px-2 text-right font-mono font-bold text-gray-300">{fmt(empleados.reduce((t, e) => t + (Number(ajusteDe(e).monto) || 0), 0))}</td>}
               <td className="py-2.5 px-3 text-right font-mono font-bold text-primary-300">{fmt(suma('montoDecimo'))}</td>
               <td className="py-2.5 px-2 text-right font-mono font-bold text-gray-300">{fmt(suma('cssEmpleado'))}</td>
               <td className="py-2.5 px-2 text-right font-mono font-bold text-gray-300">{fmt(suma('seEmpleado'))}</td>

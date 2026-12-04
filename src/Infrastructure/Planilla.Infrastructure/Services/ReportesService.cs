@@ -479,7 +479,8 @@ public class ReportesService
                 Detalles = x.Detalles.Select(d => new
                 {
                     d.EmpleadoId, d.Empleado!.NumeroIdentificacion, d.Empleado.Nombre, d.Empleado.Apellido,
-                    d.MontoDecimo, d.CssEmpleado, d.CssPatrono, d.SeEmpleado, d.SePatrono
+                    // A la CSS solo va la parte del décimo con descuentos.
+                    MontoDecimo = d.MontoDecimo - d.DecimoSinDeducciones, d.CssEmpleado, d.CssPatrono, d.SeEmpleado, d.SePatrono
                 })
             })
             .ToListAsync();

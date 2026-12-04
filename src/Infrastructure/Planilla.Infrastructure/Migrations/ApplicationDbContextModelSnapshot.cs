@@ -1166,6 +1166,9 @@ namespace Vorluno.Planilla.Infrastructure.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<decimal>("AjusteManual")
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1173,6 +1176,9 @@ namespace Vorluno.Planilla.Infrastructure.Migrations
                         .HasColumnType("decimal(18,2)");
 
                     b.Property<decimal>("CssPatrono")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("DecimoSinDeducciones")
                         .HasColumnType("decimal(18,2)");
 
                     b.Property<string>("DesgloseMensualJson")
@@ -1187,6 +1193,10 @@ namespace Vorluno.Planilla.Infrastructure.Migrations
 
                     b.Property<decimal>("MontoDecimo")
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("MotivoAjuste")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
 
                     b.Property<decimal>("NetoPago")
                         .HasColumnType("decimal(18,2)");
@@ -2556,6 +2566,9 @@ namespace Vorluno.Planilla.Infrastructure.Migrations
                     b.Property<decimal>("CssRiskRateMedium")
                         .HasPrecision(5, 2)
                         .HasColumnType("numeric(5,2)");
+
+                    b.Property<bool>("DecimoConSeguroEducativo")
+                        .HasColumnType("boolean");
 
                     b.Property<decimal>("DependentDeductionAmount")
                         .HasPrecision(18, 2)

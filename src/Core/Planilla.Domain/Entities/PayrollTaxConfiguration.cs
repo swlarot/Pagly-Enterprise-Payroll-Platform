@@ -185,6 +185,13 @@ public class PayrollTaxConfiguration : ITenantEntity
     public string? ActividadEconomica { get; set; }
 
     /// <summary>
+    /// Regla de la empresa: si el décimo tercer mes lleva Seguro Educativo
+    /// (1.25 % empleado / 1.50 % patrono). Sí por defecto; hay empresas que no lo
+    /// cobran sobre el décimo y la planilla debe reproducir su práctica.
+    /// </summary>
+    public bool DecimoConSeguroEducativo { get; set; } = true;
+
+    /// <summary>
     /// Indica si esta configuración está activa
     /// </summary>
     [Required]

@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using Vorluno.Planilla.Domain.Interfaces;
 
@@ -23,10 +24,26 @@ public class DetalleDecimo : ITenantEntity
     [Column(TypeName = "decimal(18,2)")]
     public decimal TotalDevengado { get; set; }
 
+    /// <summary>Décimo total de la persona: parte con descuentos + parte sin deducciones + ajuste.</summary>
     [Column(TypeName = "decimal(18,2)")]
     public decimal MontoDecimo { get; set; }
 
-    /// <summary>CSS empleado al 7.25% sobre MontoDecimo</summary>
+    /// <summary>
+    /// Parte del décimo que sale de lo pagado en planillas «Sin deducciones»:
+    /// se paga sin CSS, SE ni ISR, y no va al SIPE ni a la renta.
+    /// </summary>
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal DecimoSinDeducciones { get; set; }
+
+    /// <summary>Ajuste escrito a mano para esta persona en esta partida (puede ser negativo). Lleva descuentos.</summary>
+    [Column(TypeName = "decimal(18,2)")]
+    public decimal AjusteManual { get; set; }
+
+    /// <summary>Por qué se ajustó (obligatorio si hay ajuste).</summary>
+    [MaxLength(300)]
+    public string? MotivoAjuste { get; set; }
+
+    /// <summary>CSS empleado al 7.25% sobre la parte con descuentos</summary>
     [Column(TypeName = "decimal(18,2)")]
     public decimal CssEmpleado { get; set; }
 
