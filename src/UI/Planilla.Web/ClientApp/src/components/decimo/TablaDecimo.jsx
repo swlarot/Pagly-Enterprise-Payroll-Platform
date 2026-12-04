@@ -52,7 +52,7 @@ export default function TablaDecimo({ preview, editable, onMes, ajustesPersona =
       )}
 
       <div className="overflow-x-auto">
-        <table className="w-full text-sm min-w-[980px]">
+        <table className="w-full text-sm min-w-[1180px]">
           <thead className="bg-navy-950 border-b border-navy-700">
             <tr>
               <th className="text-left py-2.5 px-3 text-[11px] font-semibold text-gray-400 uppercase">Empleado</th>
@@ -62,14 +62,14 @@ export default function TablaDecimo({ preview, editable, onMes, ajustesPersona =
                   {m.fraccion < 1 && <span className="block font-normal text-[10px] text-gray-500 normal-case">{Math.round(m.fraccion * 100)}% del mes</span>}
                 </th>
               ))}
-              <th className="text-right py-2.5 px-3 text-[11px] font-semibold text-gray-400 uppercase">Devengado</th>
-              {haySinDed && <th className="text-right py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase" title="Sale de lo pagado en planillas sin deducciones: va sin CSS, SE ni ISR">Sin desc.</th>}
-              {muestraAjuste && <th className="text-right py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase" title="Monto por persona con su motivo; lleva los descuentos del décimo">Ajuste</th>}
-              <th className="text-right py-2.5 px-3 text-[11px] font-semibold text-primary-300 uppercase" title="Devengado ÷ 12">Décimo</th>
-              <th className="text-right py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase" title="7.25 % sobre la parte con descuentos">CSS</th>
-              <th className="text-right py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase">SE</th>
-              <th className="text-right py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase">ISR</th>
-              <th className="text-right py-2.5 px-3 text-[11px] font-semibold text-gray-400 uppercase">Neto</th>
+              <th className="text-right whitespace-nowrap py-2.5 px-3 text-[11px] font-semibold text-gray-400 uppercase">Devengado</th>
+              {haySinDed && <th className="text-right whitespace-nowrap py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase" title="Sale de lo pagado en planillas sin deducciones: va sin CSS, SE ni ISR">Sin desc.</th>}
+              {muestraAjuste && <th className="text-right whitespace-nowrap py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase" title="Monto por persona con su motivo; lleva los descuentos del décimo">Ajuste</th>}
+              <th className="text-right whitespace-nowrap py-2.5 px-3 text-[11px] font-semibold text-primary-300 uppercase" title="Devengado ÷ 12">Décimo</th>
+              <th className="text-right whitespace-nowrap py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase" title="7.25 % sobre la parte con descuentos">CSS</th>
+              <th className="text-right whitespace-nowrap py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase">SE</th>
+              <th className="text-right whitespace-nowrap py-2.5 px-2 text-[11px] font-semibold text-gray-400 uppercase">ISR</th>
+              <th className="text-right whitespace-nowrap py-2.5 px-3 text-[11px] font-semibold text-gray-400 uppercase">Neto</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-navy-700/50">
@@ -103,20 +103,20 @@ export default function TablaDecimo({ preview, editable, onMes, ajustesPersona =
                     </td>
                   );
                 })}
-                <td className="py-2 px-3 text-right font-mono text-gray-200">{fmt(e.totalDevengado)}</td>
-                {haySinDed && <td className="py-2 px-2 text-right font-mono text-gray-400">{fmt(e.decimoSinDeducciones || 0)}</td>}
+                <td className="py-2 px-3 text-right whitespace-nowrap font-mono text-gray-200">{fmt(e.totalDevengado)}</td>
+                {haySinDed && <td className="py-2 px-2 text-right whitespace-nowrap font-mono text-gray-400">{fmt(e.decimoSinDeducciones || 0)}</td>}
                 {muestraAjuste && (() => {
                   const a = ajusteDe(e);
                   const falta = Number(a.monto) !== 0 && !String(a.motivo || '').trim();
                   if (!editaAjustes) {
                     return (
-                      <td className="py-2 px-2 text-right font-mono text-amber-200" title={e.motivoAjuste || ''}>
+                      <td className="py-2 px-2 text-right whitespace-nowrap font-mono text-amber-200" title={e.motivoAjuste || ''}>
                         {Number(e.ajusteManual || 0) !== 0 ? fmt(e.ajusteManual) : '—'}
                       </td>
                     );
                   }
                   return (
-                    <td className="py-1.5 px-1.5 text-right align-top">
+                    <td className="py-1.5 px-1.5 text-right whitespace-nowrap align-top">
                       <input
                         type="number" step="0.01"
                         aria-label={`Ajuste del décimo de ${e.nombreCompleto}`}
@@ -139,11 +139,11 @@ export default function TablaDecimo({ preview, editable, onMes, ajustesPersona =
                     </td>
                   );
                 })()}
-                <td className="py-2 px-3 text-right font-mono font-semibold text-primary-300">{fmt(e.montoDecimo)}</td>
-                <td className="py-2 px-2 text-right font-mono text-gray-400">{fmt(e.cssEmpleado)}</td>
-                <td className="py-2 px-2 text-right font-mono text-gray-400">{fmt(e.seEmpleado)}</td>
-                <td className="py-2 px-2 text-right font-mono text-gray-400">{fmt(e.isr)}</td>
-                <td className="py-2 px-3 text-right font-mono font-semibold text-emerald-400">{fmt(e.netoPago)}</td>
+                <td className="py-2 px-3 text-right whitespace-nowrap font-mono font-semibold text-primary-300">{fmt(e.montoDecimo)}</td>
+                <td className="py-2 px-2 text-right whitespace-nowrap font-mono text-gray-400">{fmt(e.cssEmpleado)}</td>
+                <td className="py-2 px-2 text-right whitespace-nowrap font-mono text-gray-400">{fmt(e.seEmpleado)}</td>
+                <td className="py-2 px-2 text-right whitespace-nowrap font-mono text-gray-400">{fmt(e.isr)}</td>
+                <td className="py-2 px-3 text-right whitespace-nowrap font-mono font-semibold text-emerald-400">{fmt(e.netoPago)}</td>
               </tr>
             ))}
           </tbody>
@@ -153,14 +153,14 @@ export default function TablaDecimo({ preview, editable, onMes, ajustesPersona =
               {columnas.map((m, i) => (
                 <td key={`t-${m.anio}-${m.mes}`} className="py-2.5 px-2 text-right font-mono text-xs font-bold text-gray-300">{sumaMes(i).toFixed(2)}</td>
               ))}
-              <td className="py-2.5 px-3 text-right font-mono font-bold text-gray-100">{fmt(suma('totalDevengado'))}</td>
-              {haySinDed && <td className="py-2.5 px-2 text-right font-mono font-bold text-gray-300">{fmt(suma('decimoSinDeducciones'))}</td>}
-              {muestraAjuste && <td className="py-2.5 px-2 text-right font-mono font-bold text-gray-300">{fmt(empleados.reduce((t, e) => t + (Number(ajusteDe(e).monto) || 0), 0))}</td>}
-              <td className="py-2.5 px-3 text-right font-mono font-bold text-primary-300">{fmt(suma('montoDecimo'))}</td>
-              <td className="py-2.5 px-2 text-right font-mono font-bold text-gray-300">{fmt(suma('cssEmpleado'))}</td>
-              <td className="py-2.5 px-2 text-right font-mono font-bold text-gray-300">{fmt(suma('seEmpleado'))}</td>
-              <td className="py-2.5 px-2 text-right font-mono font-bold text-gray-300">{fmt(suma('isr'))}</td>
-              <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-400">{fmt(suma('netoPago'))}</td>
+              <td className="py-2.5 px-3 text-right whitespace-nowrap font-mono font-bold text-gray-100">{fmt(suma('totalDevengado'))}</td>
+              {haySinDed && <td className="py-2.5 px-2 text-right whitespace-nowrap font-mono font-bold text-gray-300">{fmt(suma('decimoSinDeducciones'))}</td>}
+              {muestraAjuste && <td className="py-2.5 px-2 text-right whitespace-nowrap font-mono font-bold text-gray-300">{fmt(empleados.reduce((t, e) => t + (Number(ajusteDe(e).monto) || 0), 0))}</td>}
+              <td className="py-2.5 px-3 text-right whitespace-nowrap font-mono font-bold text-primary-300">{fmt(suma('montoDecimo'))}</td>
+              <td className="py-2.5 px-2 text-right whitespace-nowrap font-mono font-bold text-gray-300">{fmt(suma('cssEmpleado'))}</td>
+              <td className="py-2.5 px-2 text-right whitespace-nowrap font-mono font-bold text-gray-300">{fmt(suma('seEmpleado'))}</td>
+              <td className="py-2.5 px-2 text-right whitespace-nowrap font-mono font-bold text-gray-300">{fmt(suma('isr'))}</td>
+              <td className="py-2.5 px-3 text-right whitespace-nowrap font-mono font-bold text-emerald-400">{fmt(suma('netoPago'))}</td>
             </tr>
           </tfoot>
         </table>
