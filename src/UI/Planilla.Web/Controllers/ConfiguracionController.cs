@@ -24,14 +24,17 @@ public class ConfiguracionController : ControllerBase
     private readonly ApplicationDbContext _context;
     private readonly IOvertimeFactorConfigService _overtimeFactors;
     private readonly ILogger<ConfiguracionController> _logger;
+    private readonly IAuditLogService _auditLogService;
 
     public ConfiguracionController(
         IPayrollConfigProvider configProvider,
         ITenantContext tenantContext,
         ApplicationDbContext context,
         IOvertimeFactorConfigService overtimeFactors,
-        ILogger<ConfiguracionController> logger)
+        ILogger<ConfiguracionController> logger,
+        IAuditLogService auditLogService)
     {
+        _auditLogService = auditLogService ?? throw new ArgumentNullException(nameof(auditLogService));
         _overtimeFactors = overtimeFactors ?? throw new ArgumentNullException(nameof(overtimeFactors));
         _configProvider = configProvider ?? throw new ArgumentNullException(nameof(configProvider));
         _tenantContext = tenantContext ?? throw new ArgumentNullException(nameof(tenantContext));
@@ -148,6 +151,66 @@ public class ConfiguracionController : ControllerBase
     }
 
     /// <summary>
+    /// Reglas de la empresa para el décimo (hoy: si lleva Seguro Educativo).
+    /// GET /api/configuracion/politicas-decimo
+    /// </summary>
+    [HttpGet("politicas-decimo")]
+    [RequirePermission(SystemPermission.SettingsTaxes)]
+    public async Task<ActionResult> GetPoliticasDecimo()
+    {
+        var config = await ConfigVigenteAsync();
+        if (config == null)
+            return NotFound(new { message = "No existe configuración de planilla vigente" });
+        return Ok(new { decimoConSeguroEducativo = config.DecimoConSeguroEducativo });
+    }
+
+    /// <summary>
+    /// Cambia las reglas del décimo de la empresa. Aplica a las partidas que se
+    /// calculen o recalculen desde ahora; las pagadas no cambian.
+    /// PUT /api/configuracion/politicas-decimo
+    /// </summary>
+    [HttpPut("politicas-decimo")]
+    [RequirePermission(SystemPermission.SettingsTaxes)]
+    public async Task<ActionResult> UpdatePoliticasDecimo([FromBody] UpdatePoliticasDecimoRequest request)
+    {
+        var config = await ConfigVigenteAsync();
+        if (config == null)
+            return NotFound(new { message = "No existe configuración de planilla vigente" });
+
+        var antes = config.DecimoConSeguroEducativo;
+        config.DecimoConSeguroEducativo = request.DecimoConSeguroEducativo;
+        config.UpdatedAt = DateTime.UtcNow;
+        await _context.SaveChangesAsync();
+
+        // Cambia cómo se calcula el décimo: queda quién, cuándo y de qué a qué.
+        await _auditLogService.LogAsync("PoliticaDecimoCambiada", "PayrollTaxConfiguration", config.Id.ToString(),
+            new Dictionary<string, string>
+            {
+                ["DecimoConSeguroEducativo"] = $"{antes} → {request.DecimoConSeguroEducativo}",
+            });
+
+        return Ok(new
+        {
+            message = request.DecimoConSeguroEducativo
+                ? "El décimo lleva Seguro Educativo"
+                : "El décimo ya no lleva Seguro Educativo",
+            decimoConSeguroEducativo = config.DecimoConSeguroEducativo,
+            antes,
+        });
+    }
+
+    private Task<Domain.Entities.PayrollTaxConfiguration?> ConfigVigenteAsync()
+    {
+        var tenantId = _tenantContext.TenantId;
+        return _context.PayrollTaxConfigurations
+            .Where(c => c.TenantId == tenantId && c.IsActive &&
+                        c.EffectiveStartDate <= DateTime.UtcNow &&
+                        (c.EffectiveEndDate == null || c.EffectiveEndDate >= DateTime.UtcNow))
+            .OrderByDescending(c => c.EffectiveStartDate)
+            .FirstOrDefaultAsync();
+    }
+
+    /// <summary>
     /// Factores de horas extra vigentes para el tenant, con su referencia legal.
     /// GET /api/configuracion/overtime-factors
     /// </summary>
@@ -209,6 +272,8 @@ public class ConfiguracionController : ControllerBase
         return Ok(new { message = "Factores restaurados a los valores del Codigo de Trabajo" });
     }
 }
+
+public record UpdatePoliticasDecimoRequest(bool DecimoConSeguroEducativo);
 
 public record UpdateSalarioMinimoRequest(
     decimal SalarioMinimoLegal,

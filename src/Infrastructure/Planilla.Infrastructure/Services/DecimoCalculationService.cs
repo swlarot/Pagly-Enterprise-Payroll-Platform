@@ -48,7 +48,8 @@ public class DecimoCalculationService : IDecimoCalculationService
 
     public async Task<DecimoPreview> PrevisualizarAsync(
         DateTime periodoDesde, DateTime periodoHasta, DateTime fechaPago, int tenantId,
-        IReadOnlyList<AjusteMesDecimo>? ajustes = null, CancellationToken ct = default)
+        IReadOnlyList<AjusteMesDecimo>? ajustes = null, CancellationToken ct = default,
+        IReadOnlyList<AjusteDecimoPersona>? ajustesPersona = null)
     {
         var empleados = await _context.Empleados
             .AsNoTracking()
@@ -60,17 +61,23 @@ public class DecimoCalculationService : IDecimoCalculationService
         var taxBrackets = await _configProvider.GetTaxBracketsAsync(tenantId, fechaPago.Year);
         var porAjuste = (ajustes ?? Array.Empty<AjusteMesDecimo>())
             .ToDictionary(a => (a.EmpleadoId, a.Anio, a.Mes), a => a.Monto);
+        var porPersona = (ajustesPersona ?? Array.Empty<AjusteDecimoPersona>())
+            .Where(a => a.Monto != 0m)
+            .ToDictionary(a => a.EmpleadoId);
+        var conSeguroEducativo = await DecimoConSeguroEducativoAsync(tenantId, ct);
 
         var lista = new List<EmpleadoDecimoPreview>();
         foreach (var empleado in empleados)
-            lista.Add(await CalcularEmpleadoAsync(empleado, periodoDesde, periodoHasta, tenantId, taxConfig, taxBrackets, porAjuste, ct));
+            lista.Add(await CalcularEmpleadoAsync(empleado, periodoDesde, periodoHasta, tenantId, taxConfig, taxBrackets,
+                porAjuste, porPersona.GetValueOrDefault(empleado.Id), conSeguroEducativo, ct));
 
         return new DecimoPreview(lista);
     }
 
     public async Task<DecimoCalculationSummary> CalcularAsync(
         int planillaDecimoId, int tenantId,
-        IReadOnlyList<AjusteMesDecimo>? ajustes = null, CancellationToken ct = default)
+        IReadOnlyList<AjusteMesDecimo>? ajustes = null, CancellationToken ct = default,
+        IReadOnlyList<AjusteDecimoPersona>? ajustesPersona = null)
     {
         var planilla = await _context.PlanillasDecimo
             .Include(p => p.Detalles)
@@ -80,8 +87,24 @@ public class DecimoCalculationService : IDecimoCalculationService
         if (planilla.Estado == EstadoDecimo.Pagada)
             throw new InvalidOperationException("No se puede recalcular una partida ya pagada: reábrela primero.");
 
+        // Si no llegan ajustes por persona, se conservan los que la partida ya tenía:
+        // recalcular no borra lo que alguien decidió y explicó.
+        ajustesPersona ??= planilla.Detalles
+            .Where(d => d.AjusteManual != 0m)
+            .Select(d => new AjusteDecimoPersona(d.EmpleadoId, d.AjusteManual, d.MotivoAjuste ?? ""))
+            .ToList();
+
+        // Un ajuste por persona necesita su motivo: queda guardado en la partida.
+        foreach (var a in ajustesPersona ?? Array.Empty<AjusteDecimoPersona>())
+        {
+            if (a.Monto != 0m && string.IsNullOrWhiteSpace(a.Motivo))
+                throw new InvalidOperationException("Cada ajuste del décimo necesita su motivo.");
+            if (a.Motivo?.Length > 300)
+                throw new InvalidOperationException("El motivo del ajuste no puede pasar de 300 caracteres.");
+        }
+
         var preview = await PrevisualizarAsync(
-            planilla.PeriodoDesde, planilla.PeriodoHasta, planilla.FechaPago, tenantId, ajustes, ct);
+            planilla.PeriodoDesde, planilla.PeriodoHasta, planilla.FechaPago, tenantId, ajustes, ct, ajustesPersona);
 
         // Los meses escritos a mano se guardan como devengado manual del empleado:
         // desde ahí los verán la liquidación, la ficha de renta y el próximo décimo.
@@ -105,8 +128,8 @@ public class DecimoCalculationService : IDecimoCalculationService
         var procesados = 0;
         foreach (var e in preview.Empleados)
         {
-            // Un empleado sin nada devengado en el cuatrimestre no entra en la partida.
-            if (e.TotalDevengado <= 0m) continue;
+            // Un empleado sin nada devengado en el cuatrimestre (ni ajuste) no entra en la partida.
+            if (e.TotalDevengado <= 0m && e.AjusteManual == 0m) continue;
 
             _context.DetallesDecimo.Add(new DetalleDecimo
             {
@@ -117,6 +140,9 @@ public class DecimoCalculationService : IDecimoCalculationService
                     e.Meses.Select(m => new DesgloseMensualItem(m.Anio, m.Mes, m.Monto)).ToList()),
                 TotalDevengado = e.TotalDevengado,
                 MontoDecimo = e.MontoDecimo,
+                DecimoSinDeducciones = e.DecimoSinDeducciones,
+                AjusteManual = e.AjusteManual,
+                MotivoAjuste = e.MotivoAjuste?.Trim(),
                 CssEmpleado = e.CssEmpleado,
                 CssPatrono = e.CssPatrono,
                 SeEmpleado = e.SeEmpleado,
@@ -129,7 +155,7 @@ public class DecimoCalculationService : IDecimoCalculationService
             procesados++;
         }
 
-        var conDatos = preview.Empleados.Where(e => e.TotalDevengado > 0m).ToList();
+        var conDatos = preview.Empleados.Where(e => e.TotalDevengado > 0m || e.AjusteManual != 0m).ToList();
         planilla.TotalDevengado = conDatos.Sum(e => e.TotalDevengado);
         planilla.TotalDecimo = conDatos.Sum(e => e.MontoDecimo);
         planilla.TotalCssEmpleado = conDatos.Sum(e => e.CssEmpleado);
@@ -150,12 +176,14 @@ public class DecimoCalculationService : IDecimoCalculationService
     private async Task<EmpleadoDecimoPreview> CalcularEmpleadoAsync(
         Empleado empleado, DateTime desde, DateTime hasta, int tenantId,
         PayrollTaxConfigDto? taxConfig, List<TaxBracketDto> taxBrackets,
-        Dictionary<(int, int, int), decimal> porAjuste, CancellationToken ct)
+        Dictionary<(int, int, int), decimal> porAjuste, AjusteDecimoPersona? ajustePersona,
+        bool conSeguroEducativo, CancellationToken ct)
     {
         var meses = await _devengado.ObtenerMesesAsync(empleado.Id, desde, hasta, ct);
         var deLasPlanillas = await PlanillasDentroDelPeriodoAsync(empleado.Id, tenantId, desde, hasta, ct);
 
         var filas = new List<MesDecimo>();
+        var devengadoSinDeducciones = 0m;
         foreach (var m in meses)
         {
             var fraccion = FraccionDelMesDentroDelPeriodo(m.Anio, m.Mes, desde, hasta);
@@ -171,7 +199,8 @@ public class DecimoCalculationService : IDecimoCalculationService
                 }
             }
 
-            var dePlanilla = deLasPlanillas.TryGetValue((m.Anio, m.Mes), out var dp) ? dp : (Monto: 0m, Numeros: new List<string>());
+            var dePlanilla = deLasPlanillas.TryGetValue((m.Anio, m.Mes), out var dp) ? dp : (Monto: 0m, SinDeducciones: 0m, Numeros: new List<string>());
+            if (m.Origen == OrigenDevengado.Planilla) devengadoSinDeducciones += dePlanilla.SinDeducciones;
             var numeros = m.Origen == OrigenDevengado.Planilla ? dePlanilla.Numeros : new List<string>();
             var monto = m.Origen switch
             {
@@ -188,19 +217,27 @@ public class DecimoCalculationService : IDecimoCalculationService
         }
 
         var totalDev = RoundingPolicy.Round(filas.Sum(f => f.Monto));
-        var montoDecimo = RoundingPolicy.Round(totalDev / 12m);
+
+        // El décimo tiene dos partes. Lo que sale de planillas «Sin deducciones» se
+        // paga igual: sin CSS, SE ni ISR (y no va al SIPE ni a la renta). El resto,
+        // más el ajuste escrito a mano, lleva los descuentos del décimo.
+        var decimoSinDed = RoundingPolicy.Round(devengadoSinDeducciones / 12m);
+        var ajuste = RoundingPolicy.Round(ajustePersona?.Monto ?? 0m);
+        var decimoConDed = Math.Max(0m, RoundingPolicy.Round((totalDev - devengadoSinDeducciones) / 12m) + ajuste);
+        var montoDecimo = decimoConDed + decimoSinDed;
 
         // CSS reducida del décimo: 7.25 % empleado / 10.75 % patronal
-        // (Ley 51/2005 Art. 96.4-96.5). El Seguro Educativo no se reduce.
-        var cssEmp = RoundingPolicy.Round(montoDecimo * PayrollConstants.CssTasaDecimoEmpleado);
-        var cssPat = RoundingPolicy.Round(montoDecimo * PayrollConstants.CssTasaDecimoPatronal);
+        // (Ley 51/2005 Art. 96.4-96.5).
+        var cssEmp = RoundingPolicy.Round(decimoConDed * PayrollConstants.CssTasaDecimoEmpleado);
+        var cssPat = RoundingPolicy.Round(decimoConDed * PayrollConstants.CssTasaDecimoPatronal);
 
-        var seActivo = empleado.IsSubjectToEducationalInsurance;
-        var seEmp = seActivo ? RoundingPolicy.Round(montoDecimo * PayrollConstants.SeTasaEmpleado) : 0m;
-        var sePat = seActivo ? RoundingPolicy.Round(montoDecimo * PayrollConstants.SeTasaPatronal) : 0m;
+        // Seguro Educativo: según la regla de la empresa (Configuración).
+        var seActivo = conSeguroEducativo && empleado.IsSubjectToEducationalInsurance;
+        var seEmp = seActivo ? RoundingPolicy.Round(decimoConDed * PayrollConstants.SeTasaEmpleado) : 0m;
+        var sePat = seActivo ? RoundingPolicy.Round(decimoConDed * PayrollConstants.SeTasaPatronal) : 0m;
 
         var isr = 0m;
-        if (empleado.IsSubjectToIncomeTax && taxBrackets.Count > 0 && montoDecimo > 0m)
+        if (empleado.IsSubjectToIncomeTax && taxBrackets.Count > 0 && decimoConDed > 0m)
         {
             // ISR del décimo. El impuesto del año se proyecta igual que en la
             // planilla: salario mensual × 13 (doce meses y el décimo) → tramos del
@@ -225,7 +262,7 @@ public class DecimoCalculationService : IDecimoCalculationService
                 // El Seguro Educativo no se deduce de la base del ISR (Ley 8 de 2010, Art. 24).
                 var netGravable = Math.Max(0m, salarioMensual * 13m - depDeduccion);
                 var isrAnual = CalcularIsrAnual(netGravable, taxBrackets);
-                isr = RoundingPolicy.Round(isrAnual / 13m * (montoDecimo / salarioMensual));
+                isr = RoundingPolicy.Round(isrAnual / 13m * (decimoConDed / salarioMensual));
             }
         }
 
@@ -237,7 +274,22 @@ public class DecimoCalculationService : IDecimoCalculationService
             filas,
             totalDev, montoDecimo,
             cssEmp, cssPat, seEmp, sePat, isr,
-            totalDed, montoDecimo - totalDed);
+            totalDed, montoDecimo - totalDed,
+            decimoSinDed, ajuste, ajuste != 0m ? ajustePersona?.Motivo : null);
+    }
+
+    /// <summary>Regla de la empresa: si el décimo lleva Seguro Educativo (sí si no hay configuración).</summary>
+    private async Task<bool> DecimoConSeguroEducativoAsync(int tenantId, CancellationToken ct)
+    {
+        var ahora = DateTime.UtcNow;
+        var regla = await _context.PayrollTaxConfigurations
+            .AsNoTracking()
+            .Where(c => c.TenantId == tenantId && c.IsActive && c.EffectiveStartDate <= ahora
+                     && (c.EffectiveEndDate == null || c.EffectiveEndDate >= ahora))
+            .OrderByDescending(c => c.EffectiveStartDate)
+            .Select(c => (bool?)c.DecimoConSeguroEducativo)
+            .FirstOrDefaultAsync(ct);
+        return regla ?? true;
     }
 
     /// <summary>
@@ -249,7 +301,7 @@ public class DecimoCalculationService : IDecimoCalculationService
     /// cuenta. El bruto se toma igual que en el devengado: sin gastos de
     /// representación.
     /// </summary>
-    private async Task<Dictionary<(int, int), (decimal Monto, List<string> Numeros)>> PlanillasDentroDelPeriodoAsync(
+    private async Task<Dictionary<(int, int), (decimal Monto, decimal SinDeducciones, List<string> Numeros)>> PlanillasDentroDelPeriodoAsync(
         int empleadoId, int tenantId, DateTime desde, DateTime hasta, CancellationToken ct)
     {
         var inicio = desde.Date;
@@ -268,6 +320,7 @@ public class DecimoCalculationService : IDecimoCalculationService
                 d.PayrollHeader.PayrollNumber,
                 d.GrossPay,
                 d.GastoRepresentacion,
+                d.PayrollHeader.TipoPlanilla,
             })
             .ToListAsync(ct);
 
@@ -276,11 +329,13 @@ public class DecimoCalculationService : IDecimoCalculationService
             {
                 var bruto = f.GrossPay - Math.Min(f.GastoRepresentacion, f.GrossPay);
                 return (Clave: (f.PeriodStartDate.Year, f.PeriodStartDate.Month), f.PayrollNumber,
-                        Monto: bruto * ParteDentroDelPeriodo(f.PeriodStartDate, f.PeriodEndDate, inicio, fin));
+                        Monto: bruto * ParteDentroDelPeriodo(f.PeriodStartDate, f.PeriodEndDate, inicio, fin),
+                        SinDed: f.TipoPlanilla == TipoPlanilla.SinDeducciones);
             })
             .Where(x => x.Monto != 0m)
             .GroupBy(x => x.Clave)
             .ToDictionary(g => g.Key, g => (RoundingPolicy.Round(g.Sum(x => x.Monto)),
+                RoundingPolicy.Round(g.Where(x => x.SinDed).Sum(x => x.Monto)),
                 g.Select(x => x.PayrollNumber).Distinct().OrderBy(x => x).ToList()));
     }
 

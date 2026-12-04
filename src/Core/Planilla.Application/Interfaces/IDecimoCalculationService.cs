@@ -27,13 +27,25 @@ public sealed record EmpleadoDecimoPreview(
     decimal SePatrono,
     decimal Isr,
     decimal TotalDeducciones,
-    decimal NetoPago)
+    decimal NetoPago,
+    /// <summary>Parte del décimo que sale de planillas «Sin deducciones»: va sin CSS, SE ni ISR.</summary>
+    decimal DecimoSinDeducciones = 0m,
+    /// <summary>Ajuste escrito a mano para la persona en esta partida (lleva descuentos).</summary>
+    decimal AjusteManual = 0m,
+    string? MotivoAjuste = null)
 {
     public bool TieneMesesSinDatos => Meses.Any(m => m.Origen == OrigenDevengado.SinDatos);
 }
 
 /// <summary>Un mes escrito a mano en pantalla para un empleado (solo meses sin planilla de Pagly).</summary>
 public sealed record AjusteMesDecimo(int EmpleadoId, int Anio, int Mes, decimal Monto);
+
+/// <summary>
+/// Ajuste del décimo de una persona en una partida, con su motivo. Sirve para
+/// reproducir lo que la empresa decidió pagar (p. ej. el décimo completo a quien
+/// estuvo de licencia) sin tocar las planillas ni el devengado.
+/// </summary>
+public sealed record AjusteDecimoPersona(int EmpleadoId, decimal Monto, string Motivo);
 
 public sealed record DecimoPreview(IReadOnlyList<EmpleadoDecimoPreview> Empleados)
 {
@@ -52,7 +64,8 @@ public interface IDecimoCalculationService
     /// </summary>
     Task<DecimoPreview> PrevisualizarAsync(
         DateTime periodoDesde, DateTime periodoHasta, DateTime fechaPago, int tenantId,
-        IReadOnlyList<AjusteMesDecimo>? ajustes = null, CancellationToken ct = default);
+        IReadOnlyList<AjusteMesDecimo>? ajustes = null, CancellationToken ct = default,
+        IReadOnlyList<AjusteDecimoPersona>? ajustesPersona = null);
 
     /// <summary>
     /// Calcula y persiste los detalles de una partida existente (Borrador o
@@ -61,7 +74,8 @@ public interface IDecimoCalculationService
     /// </summary>
     Task<DecimoCalculationSummary> CalcularAsync(
         int planillaDecimoId, int tenantId,
-        IReadOnlyList<AjusteMesDecimo>? ajustes = null, CancellationToken ct = default);
+        IReadOnlyList<AjusteMesDecimo>? ajustes = null, CancellationToken ct = default,
+        IReadOnlyList<AjusteDecimoPersona>? ajustesPersona = null);
 }
 
 public record DecimoCalculationSummary(int EmpleadosProcesados, decimal TotalDecimo);

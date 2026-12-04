@@ -112,7 +112,10 @@ public class DecimoController : ControllerBase
                 d.SePatrono,
                 d.ISR,
                 d.TotalDeducciones,
-                d.NetoPago
+                d.NetoPago,
+                d.DecimoSinDeducciones,
+                d.AjusteManual,
+                d.MotivoAjuste
             );
         }).ToList();
 
@@ -197,7 +200,8 @@ public class DecimoController : ControllerBase
 
         var preview = await _decimoCalculationService.PrevisualizarAsync(
             request.PeriodoDesde.Date, request.PeriodoHasta.Date, request.FechaPago.Date, tenantId,
-            request.Ajustes?.Select(a => new AjusteMesDecimo(a.EmpleadoId, a.Anio, a.Mes, a.Monto)).ToList());
+            request.Ajustes?.Select(a => new AjusteMesDecimo(a.EmpleadoId, a.Anio, a.Mes, a.Monto)).ToList(),
+            ajustesPersona: APersona(request.AjustesPersona));
 
         return Ok(ADto(preview));
     }
@@ -215,7 +219,15 @@ public class DecimoController : ControllerBase
         try
         {
             var resultado = await _decimoCalculationService.CalcularAsync(id, tenantId,
-                request?.Ajustes?.Select(a => new AjusteMesDecimo(a.EmpleadoId, a.Anio, a.Mes, a.Monto)).ToList());
+                request?.Ajustes?.Select(a => new AjusteMesDecimo(a.EmpleadoId, a.Anio, a.Mes, a.Monto)).ToList(),
+                ajustesPersona: APersona(request?.AjustesPersona));
+
+            // Los ajustes por persona cambian lo que se paga: quién, cuándo, cuánto y por qué.
+            var ajustados = (request?.AjustesPersona ?? new()).Where(x => x.Monto != 0m).ToList();
+            if (ajustados.Count > 0)
+                await _auditLogService.LogAsync("DecimoAjustado", "PlanillaDecimo", id.ToString(),
+                    ajustados.ToDictionary(x => $"Empleado {x.EmpleadoId}", x => $"{x.Monto:F2} · {x.Motivo}"));
+
             return Ok(new { message = $"Décimo calculado para {resultado.EmpleadosProcesados} empleados", totalDecimo = resultado.TotalDecimo });
         }
         catch (InvalidOperationException ex)
@@ -296,6 +308,9 @@ public class DecimoController : ControllerBase
         return Ok(new { message = $"La partida {numero} se borró de forma permanente" });
     }
 
+    private static List<AjusteDecimoPersona>? APersona(List<AjusteDecimoPersonaRequest>? lista) =>
+        lista?.Select(a => new AjusteDecimoPersona(a.EmpleadoId, a.Monto, a.Motivo ?? "")).ToList();
+
     private static object ADto(DecimoPreview p) => new
     {
         totalDevengado = p.TotalDevengado,
@@ -316,6 +331,9 @@ public class DecimoController : ControllerBase
             e.Isr,
             e.TotalDeducciones,
             e.NetoPago,
+            e.DecimoSinDeducciones,
+            e.AjusteManual,
+            e.MotivoAjuste,
             e.TieneMesesSinDatos,
             meses = e.Meses.Select(m => new
             {
@@ -375,10 +393,14 @@ public record PrevisualizarDecimoRequest(
     DateTime PeriodoDesde,
     DateTime PeriodoHasta,
     DateTime FechaPago,
-    List<AjusteMesDecimoRequest>? Ajustes
+    List<AjusteMesDecimoRequest>? Ajustes,
+    List<AjusteDecimoPersonaRequest>? AjustesPersona = null
 );
 
-public record CalcularDecimoRequest(List<AjusteMesDecimoRequest>? Ajustes);
+/// <summary>Ajuste del décimo de una persona en la partida, con su motivo.</summary>
+public record AjusteDecimoPersonaRequest(int EmpleadoId, decimal Monto, string? Motivo);
+
+public record CalcularDecimoRequest(List<AjusteMesDecimoRequest>? Ajustes, List<AjusteDecimoPersonaRequest>? AjustesPersona = null);
 
 /// <summary>Borrar es permanente: hay que escribir el número de la partida.</summary>
 public record EliminarDecimoRequest(string? Confirmacion);
@@ -427,7 +449,10 @@ public record DetalleDecimoDto(
     decimal SePatrono,
     decimal ISR,
     decimal TotalDeducciones,
-    decimal NetoPago
+    decimal NetoPago,
+    decimal DecimoSinDeducciones = 0m,
+    decimal AjusteManual = 0m,
+    string? MotivoAjuste = null
 );
 
 // DesgloseMensualItem movido a Vorluno.Planilla.Application.DTOs.DesgloseMensualItem (DEV-173)

@@ -143,6 +143,92 @@ public class DecimoCalculationServiceTests
         exento.Isr.Should().Be(0m);
     }
 
+    /// <summary>Planillas «Sin deducciones» de 16/04 a 15/08 (ocho quincenas) con el mismo monto.</summary>
+    private static void SinDeduccionesDeAbrilAAgosto(ApplicationDbContext db, decimal bruto)
+    {
+        var id = 101;
+        foreach (var (desde, hasta) in new[]
+                 {
+                     (new DateTime(2026, 4, 16), new DateTime(2026, 4, 30)), (new DateTime(2026, 5, 1), new DateTime(2026, 5, 15)),
+                     (new DateTime(2026, 5, 16), new DateTime(2026, 5, 31)), (new DateTime(2026, 6, 1), new DateTime(2026, 6, 15)),
+                     (new DateTime(2026, 6, 16), new DateTime(2026, 6, 30)), (new DateTime(2026, 7, 1), new DateTime(2026, 7, 15)),
+                     (new DateTime(2026, 7, 16), new DateTime(2026, 7, 31)), (new DateTime(2026, 8, 1), new DateTime(2026, 8, 15)),
+                 })
+        {
+            Planilla(db, id, desde, hasta, bruto);
+            db.PayrollHeaders.Local.Single(p => p.Id == id).TipoPlanilla = TipoPlanilla.SinDeducciones;
+            id++;
+        }
+    }
+
+    [Fact]
+    public async Task LaParteQueSaleDeLoPagadoSinDeducciones__VaSinDescuentos()
+    {
+        // Colegio Armonía: su «décimo especial» sale de la planilla especial y se paga sin descuentos.
+        var (db, servicio) = Nuevo();
+        Empleado(db, salario: 650m);
+        QuincenasDeAbrilAAgosto(db, 325m);
+        SinDeduccionesDeAbrilAAgosto(db, 100m);
+        await db.SaveChangesAsync();
+
+        var e = (await servicio.PrevisualizarAsync(DesdeAgo, HastaAgo, PagoAgo, TenantId)).Empleados.Single();
+
+        e.TotalDevengado.Should().Be(3_400m, "2,600 con descuentos + 800 sin deducciones");
+        e.DecimoSinDeducciones.Should().Be(66.67m);
+        e.MontoDecimo.Should().Be(216.67m + 66.67m);
+        e.CssEmpleado.Should().Be(15.71m, "7.25 % solo sobre los 216.67 con descuentos");
+        e.SeEmpleado.Should().Be(2.71m, "1.25 % solo sobre los 216.67");
+        e.NetoPago.Should().Be(e.MontoDecimo - e.CssEmpleado - e.SeEmpleado);
+    }
+
+    [Fact]
+    public async Task SiLaEmpresaNoCobraSeguroEducativoEnElDecimo__NoSeCobra()
+    {
+        var (db, servicio) = Nuevo();
+        Empleado(db, salario: 650m);
+        QuincenasDeAbrilAAgosto(db, 325m);
+        db.PayrollTaxConfigurations.Add(new PayrollTaxConfiguration
+        {
+            TenantId = TenantId, EffectiveStartDate = new DateTime(2020, 1, 1), IsActive = true,
+            Description = "Colegio", DecimoConSeguroEducativo = false,
+        });
+        await db.SaveChangesAsync();
+
+        var e = (await servicio.PrevisualizarAsync(DesdeAgo, HastaAgo, PagoAgo, TenantId)).Empleados.Single();
+
+        e.SeEmpleado.Should().Be(0m);
+        e.SePatrono.Should().Be(0m);
+        e.CssEmpleado.Should().Be(15.71m, "la CSS del décimo no cambia");
+    }
+
+    [Fact]
+    public async Task UnAjustePorPersona__NecesitaMotivo_SeGuarda_YNoSePierdeAlRecalcular()
+    {
+        // Colegio Armonía: a quien estuvo de licencia le pagaron el décimo como si hubiera trabajado.
+        var (db, servicio) = Nuevo();
+        Empleado(db, salario: 650m);
+        QuincenasDeAbrilAAgosto(db, 325m);
+        db.PlanillasDecimo.Add(new PlanillaDecimo
+        {
+            Id = 1, TenantId = TenantId, Numero = "DEC-2026-02",
+            PeriodoDesde = DesdeAgo, PeriodoHasta = HastaAgo, FechaPago = PagoAgo, Estado = EstadoDecimo.Borrador,
+        });
+        await db.SaveChangesAsync();
+
+        var sinMotivo = () => servicio.CalcularAsync(1, TenantId, ajustesPersona: new[] { new AjusteDecimoPersona(EmpleadoId, 16.67m, " ") });
+        await sinMotivo.Should().ThrowAsync<InvalidOperationException>().WithMessage("*motivo*");
+
+        await servicio.CalcularAsync(1, TenantId, ajustesPersona: new[] { new AjusteDecimoPersona(EmpleadoId, 16.67m, "Licencia contada como trabajada") });
+        var d = await db.DetallesDecimo.SingleAsync();
+        d.AjusteManual.Should().Be(16.67m);
+        d.MotivoAjuste.Should().Be("Licencia contada como trabajada");
+        d.MontoDecimo.Should().Be(233.34m, "216.67 del devengado + 16.67 del ajuste");
+        d.CssEmpleado.Should().Be(16.92m, "el ajuste lleva los descuentos del décimo");
+
+        await servicio.CalcularAsync(1, TenantId);
+        (await db.DetallesDecimo.SingleAsync()).AjusteManual.Should().Be(16.67m, "recalcular sin mandar ajustes conserva los guardados");
+    }
+
     [Theory]
     [InlineData("2026-04-01", "2026-04-15", "0")]     // antes del período
     [InlineData("2026-04-16", "2026-04-30", "1")]     // entera dentro

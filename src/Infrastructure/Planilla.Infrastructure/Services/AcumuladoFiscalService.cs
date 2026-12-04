@@ -74,7 +74,8 @@ public class AcumuladoFiscalService : IAcumuladoFiscalService
         // Partidas de décimo del año. Van aparte porque el motor las trata como
         // un ingreso propio dentro del reparto de períodos equivalentes.
         var decimos = await ConsultaDecimos(empleadoId, anio, excluirPlanillaDecimoId)
-            .Select(d => new { d.MontoDecimo, d.CssEmpleado, d.ISR })
+            // La parte del décimo que sale de lo pagado sin deducciones no es renta.
+            .Select(d => new { MontoDecimo = d.MontoDecimo - d.DecimoSinDeducciones, d.CssEmpleado, d.ISR })
             .ToListAsync(cancellationToken);
 
         // También bruto: el décimo entra al ACUMULADO del libro tal cual se paga.
@@ -273,7 +274,7 @@ public class AcumuladoFiscalService : IAcumuladoFiscalService
         // Partidas de décimo: van en la fila de la primera quincena del mes en que
         // se pagan (abril -> q7, agosto -> q15, diciembre -> q23), como en la hoja.
         var decimos = await ConsultaDecimos(empleadoId, anio, null)
-            .Select(d => new { d.PlanillaDecimo!.FechaPago, d.MontoDecimo })
+            .Select(d => new { d.PlanillaDecimo!.FechaPago, MontoDecimo = d.MontoDecimo - d.DecimoSinDeducciones })
             .ToListAsync(cancellationToken);
 
         foreach (var d in decimos.Where(d => d.MontoDecimo > 0m))

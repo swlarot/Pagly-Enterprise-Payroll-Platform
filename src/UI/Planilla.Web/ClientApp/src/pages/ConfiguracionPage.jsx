@@ -14,6 +14,9 @@ const ConfiguracionPage = () => {
     const [taxConfig, setTaxConfig] = useState(null);
     const [taxConfigLoading, setTaxConfigLoading] = useState(false);
     const [ensureTaxConfigLoading, setEnsureTaxConfigLoading] = useState(false);
+    // Regla de la empresa: si el décimo lleva Seguro Educativo (null = sin cargar).
+    const [decimoConSe, setDecimoConSe] = useState(null);
+    const [decimoConSeSaving, setDecimoConSeSaving] = useState(false);
 
     // Horas Extra state
     const [overtimeConfig, setOvertimeConfig] = useState(null);
@@ -33,11 +36,27 @@ const ConfiguracionPage = () => {
         try {
             const data = await api.get('/api/configuracion/tax-config');
             setTaxConfig(data);
+            const reglas = await api.get('/api/configuracion/politicas-decimo');
+            setDecimoConSe(reglas.decimoConSeguroEducativo);
         } catch (err) {
             if (err.statusCode === 404) setTaxConfig(null);
             else toast.error(err.message || 'Error al cargar configuración');
         } finally {
             setTaxConfigLoading(false);
+        }
+    };
+
+    const cambiarDecimoConSe = async () => {
+        const nuevo = !decimoConSe;
+        setDecimoConSeSaving(true);
+        try {
+            const r = await api.put('/api/configuracion/politicas-decimo', { decimoConSeguroEducativo: nuevo });
+            setDecimoConSe(r.decimoConSeguroEducativo);
+            toast.success(r.message);
+        } catch (err) {
+            toast.error(err.message || 'No se pudo guardar la regla del décimo');
+        } finally {
+            setDecimoConSeSaving(false);
         }
     };
 
@@ -304,6 +323,33 @@ const ConfiguracionPage = () => {
                                                 </tr>
                                             </tbody>
                                         </table>
+
+                                        {/* Regla de la empresa para el décimo */}
+                                        {decimoConSe !== null && (
+                                            <div className="flex items-start justify-between gap-4 mb-6 -mt-2 px-4 py-3 bg-navy-950 border border-navy-700 rounded-lg">
+                                                <div>
+                                                    <p id="decimo-se-label" className="text-sm font-medium text-gray-100">El décimo tercer mes lleva Seguro Educativo</p>
+                                                    <p className="text-xs text-gray-500 mt-0.5">
+                                                        {decimoConSe
+                                                            ? 'Se descuenta 1.25 % al empleado y 1.50 % al patrono en cada partida del décimo.'
+                                                            : 'Las partidas del décimo no llevan Seguro Educativo. La CSS del décimo (7.25 %) no cambia.'}
+                                                        {' '}Aplica a lo que se calcule desde ahora; las partidas pagadas no cambian.
+                                                    </p>
+                                                </div>
+                                                <button
+                                                    type="button"
+                                                    role="switch"
+                                                    aria-checked={decimoConSe}
+                                                    aria-labelledby="decimo-se-label"
+                                                    aria-busy={decimoConSeSaving || undefined}
+                                                    disabled={decimoConSeSaving}
+                                                    onClick={cambiarDecimoConSe}
+                                                    className={`relative shrink-0 mt-0.5 w-11 h-6 rounded-full transition-colors disabled:opacity-50 disabled:cursor-wait focus:outline-none focus-visible:ring-2 focus-visible:ring-purple-400 ${decimoConSe ? 'bg-purple-600' : 'bg-navy-700'}`}
+                                                >
+                                                    <span className={`absolute top-0.5 left-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform ${decimoConSe ? 'translate-x-5' : ''}`} />
+                                                </button>
+                                            </div>
+                                        )}
 
                                         {/* Encabezado Riesgos Profesionales — acento naranja */}
                                         <div className="flex items-center gap-2 mb-3">

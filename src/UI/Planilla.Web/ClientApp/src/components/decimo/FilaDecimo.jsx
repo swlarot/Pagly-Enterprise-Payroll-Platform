@@ -5,6 +5,7 @@ import { api } from '../../services/api';
 import { formatCurrency } from '../../utils/currency';
 import { formatDate } from '../../utils/date';
 import TablaDecimo from './TablaDecimo';
+import { listaAjustesPersona, faltaMotivo } from '../../utils/decimo';
 import PedirRevision from '../revisiones/PedirRevision';
 
 // ============================================================
@@ -43,13 +44,17 @@ export default function FilaDecimo({ partida, abierta, ocupada, atenuada, error,
   const [preview, setPreview] = useState(null);
   const [cargando, setCargando] = useState(false);
   const [ajustes, setAjustes] = useState({}); // "empId-anio-mes" → monto
+  // Ajustes por persona (monto + motivo). Al abrir se cargan los que la partida ya tiene.
+  const [ajustesPersona, setAjustesPersona] = useState({}); // empId → { monto, motivo }
+  const [personaTocada, setPersonaTocada] = useState(false);
   const editable = partida.estado !== 'Pagada';
   const st = ESTADO[partida.estado] ?? ESTADO.Borrador;
 
-  const cargarPreview = useCallback(async (conAjustes) => {
+  const cargarPreview = useCallback(async (conAjustes, conPersona) => {
     try {
       setCargando(true);
       const r = await api.post('/api/decimo/previsualizar', {
+        ajustesPersona: listaAjustesPersona(conPersona ?? {}),
         periodoDesde: partida.periodoDesde,
         periodoHasta: partida.periodoHasta,
         fechaPago: partida.fechaPago,
@@ -66,7 +71,39 @@ export default function FilaDecimo({ partida, abierta, ocupada, atenuada, error,
     }
   }, [partida.periodoDesde, partida.periodoHasta, partida.fechaPago]);
 
-  useEffect(() => { if (abierta && !preview) cargarPreview(ajustes); }, [abierta]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!abierta || preview) return;
+    // Los ajustes guardados en la partida entran en la previsualización: recalcular no los pierde.
+    (async () => {
+      let guardados = ajustesPersona;
+      if (partida.estado !== 'Borrador') {
+        try {
+          const d = await api.get(`/api/decimo/${partida.id}`);
+          guardados = Object.fromEntries((d.detalles ?? [])
+            .filter(x => Number(x.ajusteManual) !== 0)
+            .map(x => [x.empleadoId, { monto: x.ajusteManual, motivo: x.motivoAjuste ?? '' }]));
+          setAjustesPersona(guardados);
+        } catch (e) {
+          toast.error(e.message || 'No se pudieron leer los ajustes de la partida');
+        }
+      }
+      cargarPreview(ajustes, guardados);
+    })();
+  }, [abierta]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Ajuste de una persona: el monto recalcula tras la pausa; el motivo no cambia cifras.
+  const cambiarAjuste = (empleadoId, campo, valor) => {
+    setPersonaTocada(true);
+    setAjustesPersona(prev => {
+      const actual = prev[empleadoId] ?? { monto: 0, motivo: '' };
+      const siguiente = { ...prev, [empleadoId]: { ...actual, [campo]: valor } };
+      if (campo === 'monto') {
+        clearTimeout(cambiarAjuste.t);
+        cambiarAjuste.t = setTimeout(() => cargarPreview(ajustes, siguiente), 600);
+      }
+      return siguiente;
+    });
+  };
 
   // Escribir un mes: se refleja al instante y el servidor recalcula tras la pausa.
   const cambiarMes = (empleadoId, anio, mes, valor) => {
@@ -75,7 +112,7 @@ export default function FilaDecimo({ partida, abierta, ocupada, atenuada, error,
     setAjustes(prev => {
       const siguiente = { ...prev, [clave]: monto };
       clearTimeout(cambiarMes.t);
-      cambiarMes.t = setTimeout(() => cargarPreview(siguiente), 600);
+      cambiarMes.t = setTimeout(() => cargarPreview(siguiente, ajustesPersona), 600);
       return siguiente;
     });
     setPreview(prev => prev && {
@@ -87,7 +124,9 @@ export default function FilaDecimo({ partida, abierta, ocupada, atenuada, error,
     });
   };
 
-  const hayAjustes = Object.keys(ajustes).length > 0;
+  const hayAjustes = Object.keys(ajustes).length > 0 || personaTocada;
+  const sinMotivo = faltaMotivo(ajustesPersona);
+  const calcular = () => onAccion('calcular', ajustes, ajustesPersona);
   const descargar = async (formato) => {
     const ext = formato === 'pdf' ? 'pdf' : 'excel';
     try {
@@ -131,10 +170,10 @@ export default function FilaDecimo({ partida, abierta, ocupada, atenuada, error,
       {error && <p className="px-4 pb-2 text-xs text-red-300 flex items-center gap-1.5"><AlertCircle className="w-3.5 h-3.5" /> {error}</p>}
 
       <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
-        {partida.estado === 'Borrador' && <Btn onClick={() => onAccion('calcular', ajustes)} icon={Calculator} primario disabled={ocupada}>Calcular</Btn>}
+        {partida.estado === 'Borrador' && <Btn onClick={calcular} icon={Calculator} primario disabled={ocupada || sinMotivo} title={sinMotivo ? 'Falta el motivo de un ajuste' : undefined}>Calcular</Btn>}
         {partida.estado === 'Calculada' && (
           <>
-            <Btn onClick={() => onAccion('calcular', ajustes)} icon={hayAjustes ? Save : RefreshCw} primario={hayAjustes} disabled={ocupada}>
+            <Btn onClick={calcular} icon={hayAjustes ? Save : RefreshCw} primario={hayAjustes} disabled={ocupada || sinMotivo} title={sinMotivo ? 'Falta el motivo de un ajuste' : undefined}>
               {hayAjustes ? 'Guardar cambios' : 'Recalcular'}
             </Btn>
             <Btn onClick={() => onAccion('pagar')} icon={Banknote} primario={!hayAjustes} disabled={ocupada}>Marcar pagada</Btn>
@@ -159,10 +198,12 @@ export default function FilaDecimo({ partida, abierta, ocupada, atenuada, error,
             <div className="flex items-center justify-center py-10"><span className="w-6 h-6 border-2 border-primary-500 border-t-transparent rounded-full animate-spin" /></div>
           ) : preview ? (
             <div className={cargando ? 'opacity-50 transition-opacity' : 'transition-opacity'} aria-busy={cargando || undefined}>
-              <TablaDecimo preview={preview} editable={editable} onMes={cambiarMes} />
+              <TablaDecimo preview={preview} editable={editable} onMes={cambiarMes} ajustesPersona={ajustesPersona} onAjuste={editable ? cambiarAjuste : undefined} />
               {editable && (
                 <p className="px-4 py-2 text-xs text-gray-500 border-t border-navy-700">
                   Los meses con planilla en Pagly no se editan. Lo que escribas queda guardado como devengado del empleado al calcular.
+                  {' '}Un ajuste por persona necesita su motivo y queda registrado en la auditoría.
+                  {sinMotivo && <span className="text-amber-300"> Falta el motivo de un ajuste.</span>}
                 </p>
               )}
             </div>

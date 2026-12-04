@@ -8,6 +8,7 @@ import { NOMBRES_MES } from '../utils/periodos';
 import SelectorMes from '../components/planillas/SelectorMes';
 import FilaDecimo from '../components/decimo/FilaDecimo';
 import NuevaPartidaInline from '../components/decimo/NuevaPartidaInline';
+import { listaAjustesPersona } from '../utils/decimo';
 import { Modal } from '../components/ui/Modal';
 
 // ============================================================
@@ -81,7 +82,7 @@ export default function DecimoPage() {
     porPagar: partidas.filter(p => p.estado === 'Calculada').length,
   }), [partidas]);
 
-  const correr = async (partida, tipo, ajustes) => {
+  const correr = async (partida, tipo, ajustes, ajustesPersona) => {
     const id = partida.id;
     setOcupada(id);
     setErrores(prev => ({ ...prev, [id]: null }));
@@ -91,7 +92,10 @@ export default function DecimoPage() {
           const [empleadoId, a, m] = k.split('-').map(Number);
           return { empleadoId, anio: a, mes: m, monto: Number(monto) || 0 };
         });
-        const r = await api.post(`/api/decimo/${id}/calcular`, { ajustes: lista });
+        const r = await api.post(`/api/decimo/${id}/calcular`, {
+          ajustes: lista,
+          ...(ajustesPersona ? { ajustesPersona: listaAjustesPersona(ajustesPersona) } : {}),
+        });
         toast.success(`${partida.numero}: ${r.message}`);
         setAbierta(id);
       } else if (tipo === 'pagar') {
@@ -174,7 +178,7 @@ export default function DecimoPage() {
               atenuada={ocupada != null && ocupada !== p.id}
               error={errores[p.id]}
               onAbrir={() => setAbierta(prev => (prev === p.id ? null : p.id))}
-              onAccion={(tipo, ajustes) => correr(p, tipo, ajustes)}
+              onAccion={(tipo, ajustes, ajustesPersona) => correr(p, tipo, ajustes, ajustesPersona)}
               onBorrar={() => { setBorrando(p); setConfirmacion(''); }}
             />
           ))}
