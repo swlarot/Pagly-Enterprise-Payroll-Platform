@@ -153,7 +153,7 @@ public class DecimoCalculationService : IDecimoCalculationService
         Dictionary<(int, int, int), decimal> porAjuste, CancellationToken ct)
     {
         var meses = await _devengado.ObtenerMesesAsync(empleado.Id, desde, hasta, ct);
-        var numerosPlanilla = await NumerosDePlanillaPorMesAsync(empleado.Id, tenantId, desde, hasta, ct);
+        var deLasPlanillas = await PlanillasDentroDelPeriodoAsync(empleado.Id, tenantId, desde, hasta, ct);
 
         var filas = new List<MesDecimo>();
         foreach (var m in meses)
@@ -171,11 +171,14 @@ public class DecimoCalculationService : IDecimoCalculationService
                 }
             }
 
-            var numeros = numerosPlanilla.TryGetValue((m.Anio, m.Mes), out var ns) ? ns : new List<string>();
+            var dePlanilla = deLasPlanillas.TryGetValue((m.Anio, m.Mes), out var dp) ? dp : (Monto: 0m, Numeros: new List<string>());
+            var numeros = m.Origen == OrigenDevengado.Planilla ? dePlanilla.Numeros : new List<string>();
             var monto = m.Origen switch
             {
-                // Las planillas ya traen lo que se pagó en ese mes dentro del período.
-                OrigenDevengado.Planilla => m.Total,
+                // Solo la parte de cada planilla que cae dentro del período: en el
+                // cuatrimestre del 16/04 al 15/08 no entran la quincena del 1 al 15
+                // de abril ni la del 16 al 31 de agosto, aunque sean del mismo mes.
+                OrigenDevengado.Planilla => dePlanilla.Monto,
                 OrigenDevengado.SinDatos => 0m,
                 // Un mes importado/manual es un mes completo: si el período solo
                 // cubre parte de él, se prorratea por días.
@@ -199,23 +202,31 @@ public class DecimoCalculationService : IDecimoCalculationService
         var isr = 0m;
         if (empleado.IsSubjectToIncomeTax && taxBrackets.Count > 0 && montoDecimo > 0m)
         {
-            // ISR del décimo: (salario mensual + décimo) × 13 → tramos → ÷ 13.
-            // El salario mensual sale del último mes con devengado del período.
-            var ultimoConDatos = filas.LastOrDefault(f => f.Monto > 0m);
-            var salarioMensual = ultimoConDatos is null
-                ? 0m
-                : (ultimoConDatos.Fraccion > 0m ? RoundingPolicy.Round(ultimoConDatos.Monto / ultimoConDatos.Fraccion) : ultimoConDatos.Monto);
+            // ISR del décimo. El impuesto del año se proyecta igual que en la
+            // planilla: salario mensual × 13 (doce meses y el décimo) → tramos del
+            // art. 700. De ese impuesto, al décimo le toca 1/13 (las quincenas
+            // retienen el impuesto anual ÷ 26, o sea 24/26 = 12/13), y cada partida
+            // carga su parte según lo que pesa frente a un mes de salario.
+            // Antes se sumaba el décimo al salario y se cobraba 1/13 entero en cada
+            // partida: quien ganaba 650 (exento en el año) pagaba renta y algunos
+            // netos quedaban negativos.
+            var salarioMensual = empleado.SalarioBase > 0m
+                ? empleado.SalarioBase
+                : SalarioDelUltimoMes(filas);
 
-            var annualBase = (salarioMensual + montoDecimo) * 13m;
-            var depDeduccion = 0m;
-            if (taxConfig != null)
+            if (salarioMensual > 0m)
             {
-                var validDeps = Math.Min(empleado.Dependents, taxConfig.MaxDependents);
-                depDeduccion = validDeps * taxConfig.DependentDeductionAmount;
+                var depDeduccion = 0m;
+                if (taxConfig != null)
+                {
+                    var validDeps = Math.Min(empleado.Dependents, taxConfig.MaxDependents);
+                    depDeduccion = validDeps * taxConfig.DependentDeductionAmount;
+                }
+                // El Seguro Educativo no se deduce de la base del ISR (Ley 8 de 2010, Art. 24).
+                var netGravable = Math.Max(0m, salarioMensual * 13m - depDeduccion);
+                var isrAnual = CalcularIsrAnual(netGravable, taxBrackets);
+                isr = RoundingPolicy.Round(isrAnual / 13m * (montoDecimo / salarioMensual));
             }
-            // El Seguro Educativo no se deduce de la base del ISR (Ley 8 de 2010, Art. 24).
-            var netGravable = Math.Max(0m, annualBase - depDeduccion);
-            isr = RoundingPolicy.Round(CalcularIsrAnual(netGravable, taxBrackets) / 13m);
         }
 
         var totalDed = cssEmp + seEmp + isr;
@@ -229,25 +240,69 @@ public class DecimoCalculationService : IDecimoCalculationService
             totalDed, montoDecimo - totalDed);
     }
 
-    /// <summary>Los números de planilla que aportan a cada mes, para poder decirlo en pantalla.</summary>
-    private async Task<Dictionary<(int, int), List<string>>> NumerosDePlanillaPorMesAsync(
+    /// <summary>
+    /// Lo devengado en planillas de Pagly dentro del período, por mes (el del
+    /// inicio de cada planilla, como en el devengado mensual), con los números
+    /// de las planillas que aportan. Una planilla que cae entera dentro cuenta
+    /// completa; una que lo cruza (p. ej. una mensual de abril en un período que
+    /// empieza el 16) cuenta por los días que caen dentro; una que queda fuera no
+    /// cuenta. El bruto se toma igual que en el devengado: sin gastos de
+    /// representación.
+    /// </summary>
+    private async Task<Dictionary<(int, int), (decimal Monto, List<string> Numeros)>> PlanillasDentroDelPeriodoAsync(
         int empleadoId, int tenantId, DateTime desde, DateTime hasta, CancellationToken ct)
     {
-        var inicio = new DateTime(desde.Year, desde.Month, 1);
-        var finExclusivo = new DateTime(hasta.Year, hasta.Month, 1).AddMonths(1);
+        var inicio = desde.Date;
+        var fin = hasta.Date;
 
         var filas = await _context.PayrollDetails
             .AsNoTracking()
             .Where(d => d.TenantId == tenantId && d.EmpleadoId == empleadoId
-                     && d.PayrollHeader!.PeriodStartDate >= inicio
-                     && d.PayrollHeader.PeriodStartDate < finExclusivo
+                     && d.PayrollHeader!.PeriodStartDate <= fin
+                     && d.PayrollHeader.PeriodEndDate >= inicio
                      && (d.PayrollHeader.Status == PayrollStatus.Approved || d.PayrollHeader.Status == PayrollStatus.Paid))
-            .Select(d => new { d.PayrollHeader!.PeriodStartDate.Year, d.PayrollHeader.PeriodStartDate.Month, d.PayrollHeader.PayrollNumber })
+            .Select(d => new
+            {
+                d.PayrollHeader!.PeriodStartDate,
+                d.PayrollHeader.PeriodEndDate,
+                d.PayrollHeader.PayrollNumber,
+                d.GrossPay,
+                d.GastoRepresentacion,
+            })
             .ToListAsync(ct);
 
         return filas
-            .GroupBy(f => (f.Year, f.Month))
-            .ToDictionary(g => g.Key, g => g.Select(x => x.PayrollNumber).Distinct().OrderBy(x => x).ToList());
+            .Select(f =>
+            {
+                var bruto = f.GrossPay - Math.Min(f.GastoRepresentacion, f.GrossPay);
+                return (Clave: (f.PeriodStartDate.Year, f.PeriodStartDate.Month), f.PayrollNumber,
+                        Monto: bruto * ParteDentroDelPeriodo(f.PeriodStartDate, f.PeriodEndDate, inicio, fin));
+            })
+            .Where(x => x.Monto != 0m)
+            .GroupBy(x => x.Clave)
+            .ToDictionary(g => g.Key, g => (RoundingPolicy.Round(g.Sum(x => x.Monto)),
+                g.Select(x => x.PayrollNumber).Distinct().OrderBy(x => x).ToList()));
+    }
+
+    /// <summary>Qué parte de los días de una planilla cae dentro del período (1 = completa).</summary>
+    public static decimal ParteDentroDelPeriodo(DateTime planillaDesde, DateTime planillaHasta, DateTime desde, DateTime hasta)
+    {
+        var pd = planillaDesde.Date;
+        var ph = planillaHasta.Date;
+        var d = desde.Date > pd ? desde.Date : pd;
+        var h = hasta.Date < ph ? hasta.Date : ph;
+        if (h < d) return 0m;
+        var dentro = (decimal)(h - d).TotalDays + 1m;
+        var total = (decimal)(ph - pd).TotalDays + 1m;
+        return dentro >= total ? 1m : dentro / total;
+    }
+
+    /// <summary>Salario de un mes completo deducido del último mes con devengado (si la ficha no tiene salario).</summary>
+    private static decimal SalarioDelUltimoMes(List<MesDecimo> filas)
+    {
+        var ultimo = filas.LastOrDefault(f => f.Monto > 0m);
+        if (ultimo is null) return 0m;
+        return ultimo.Fraccion > 0m ? RoundingPolicy.Round(ultimo.Monto / ultimo.Fraccion) : ultimo.Monto;
     }
 
     /// <summary>

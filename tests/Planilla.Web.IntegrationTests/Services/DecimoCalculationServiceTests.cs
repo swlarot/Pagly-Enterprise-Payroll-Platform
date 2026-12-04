@@ -30,7 +30,7 @@ public class DecimoCalculationServiceTests
     private static readonly DateTime Hasta = new(2026, 4, 15);
     private static readonly DateTime Pago = new(2026, 4, 15);
 
-    private static (ApplicationDbContext db, DecimoCalculationService servicio) Nuevo()
+    private static (ApplicationDbContext db, DecimoCalculationService servicio) Nuevo(IPayrollConfigProvider? config = null)
     {
         var tenant = new TenantFijo();
         var db = new ApplicationDbContext(
@@ -40,16 +40,17 @@ public class DecimoCalculationServiceTests
                 .Options,
             currentUserService: null, tenantContext: tenant);
         var devengado = new DevengadoMensualService(db, tenant);
-        return (db, new DecimoCalculationService(db, new ConfigSinIsr(), devengado));
+        return (db, new DecimoCalculationService(db, config ?? new ConfigSinIsr(), devengado));
     }
 
-    private static void Empleado(ApplicationDbContext db, int id = EmpleadoId) => db.Empleados.Add(new Empleado
+    private static void Empleado(ApplicationDbContext db, int id = EmpleadoId, decimal salario = 700m, bool conIsr = false) => db.Empleados.Add(new Empleado
     {
-        Id = id, TenantId = TenantId, Nombre = "Belisa", Apellido = "Belloso", NumeroIdentificacion = "8-809-1415",
-        SalarioBase = 700m, EstaActivo = true, IsSubjectToEducationalInsurance = true, IsSubjectToIncomeTax = false,
+        Id = id, TenantId = TenantId, Nombre = "Belisa", Apellido = "Belloso", NumeroIdentificacion = $"8-809-{id}",
+        SalarioBase = salario, EstaActivo = true, IsSubjectToEducationalInsurance = true, IsSubjectToIncomeTax = conIsr,
     });
 
-    private static void Planilla(ApplicationDbContext db, int id, DateTime inicio, DateTime fin, decimal bruto)
+    private static void Planilla(ApplicationDbContext db, int id, DateTime inicio, DateTime fin, decimal bruto,
+        params (int Empleado, decimal Bruto)[] otros)
     {
         db.PayrollHeaders.Add(new PayrollHeader
         {
@@ -61,6 +62,96 @@ public class DecimoCalculationServiceTests
         {
             Id = id * 100, TenantId = TenantId, PayrollHeaderId = id, EmpleadoId = EmpleadoId, GrossPay = bruto,
         });
+        var n = 1;
+        foreach (var (empleado, b) in otros)
+            db.PayrollDetails.Add(new PayrollDetail
+            {
+                Id = id * 100 + n++, TenantId = TenantId, PayrollHeaderId = id, EmpleadoId = empleado, GrossPay = b,
+            });
+    }
+
+    // Segunda partida: del 16/04 al 15/08, con planillas quincenales de abril a agosto completos.
+    private static readonly DateTime DesdeAgo = new(2026, 4, 16);
+    private static readonly DateTime HastaAgo = new(2026, 8, 15);
+    private static readonly DateTime PagoAgo = new(2026, 8, 15);
+
+    private static void QuincenasDeAbrilAAgosto(ApplicationDbContext db, decimal bruto, params (int Empleado, decimal Bruto)[] otros)
+    {
+        var id = 1;
+        for (var mes = 4; mes <= 8; mes++)
+        {
+            var ultimo = DateTime.DaysInMonth(2026, mes);
+            Planilla(db, id++, new(2026, mes, 1), new(2026, mes, 15), bruto, otros);
+            Planilla(db, id++, new(2026, mes, 16), new(2026, mes, ultimo), bruto, otros);
+        }
+    }
+
+    [Fact]
+    public async Task LasQuincenasFueraDelPeriodoNoCuentan__AunqueSeanDelMismoMes()
+    {
+        // Caso real (Colegio Armonía, agosto 2026): contaba abril y agosto enteros,
+        // cinco meses en lugar de cuatro, y el décimo salía 25 % más alto.
+        var (db, servicio) = Nuevo();
+        Empleado(db, salario: 650m);
+        QuincenasDeAbrilAAgosto(db, 325m);
+        await db.SaveChangesAsync();
+
+        var e = (await servicio.PrevisualizarAsync(DesdeAgo, HastaAgo, PagoAgo, TenantId)).Empleados.Single();
+
+        e.Meses.Single(m => m.Mes == 4).Monto.Should().Be(325m, "solo la quincena del 16 al 30 de abril");
+        e.Meses.Single(m => m.Mes == 4).Planillas.Should().Equal("2026-002");
+        e.Meses.Single(m => m.Mes == 8).Monto.Should().Be(325m, "solo la quincena del 1 al 15 de agosto");
+        e.Meses.Single(m => m.Mes == 8).Planillas.Should().Equal("2026-009");
+        e.TotalDevengado.Should().Be(2_600m, "cuatro meses de 650");
+        e.MontoDecimo.Should().Be(216.67m);
+    }
+
+    [Fact]
+    public async Task UnaPlanillaQueCruzaElInicioDelPeriodo__CuentaPorLosDiasQueCaenDentro()
+    {
+        var (db, servicio) = Nuevo();
+        Empleado(db);
+        // Planilla mensual de abril: del 16 al 30 son 15 de 30 días.
+        Planilla(db, 1, new(2026, 4, 1), new(2026, 4, 30), 700m);
+        await db.SaveChangesAsync();
+
+        var e = (await servicio.PrevisualizarAsync(DesdeAgo, HastaAgo, PagoAgo, TenantId)).Empleados.Single();
+
+        e.Meses.Single(m => m.Mes == 4).Monto.Should().Be(350m);
+    }
+
+    [Fact]
+    public async Task ElIsrDelDecimoEsSuParteDelImpuestoDelAnio__YQuienEstaExentoNoPaga()
+    {
+        // 1,250 × 13 = 16,250 → (16,250 − 11,000) × 15 % = 787.50 al año.
+        // Al décimo le toca 1/13 (60.58), y esta partida pesa 416.67 / 1,250 de un mes: 20.19.
+        // Quien gana 650 (650 × 13 = 8,450) está exento en el año y no paga renta en el décimo.
+        var (db, servicio) = Nuevo(new ConfigConIsr());
+        Empleado(db, salario: 1_250m, conIsr: true);
+        Empleado(db, id: 11, salario: 650m, conIsr: true);
+        QuincenasDeAbrilAAgosto(db, 625m, (11, 325m));
+        await db.SaveChangesAsync();
+
+        var p = await servicio.PrevisualizarAsync(DesdeAgo, HastaAgo, PagoAgo, TenantId);
+        var conRenta = p.Empleados.Single(x => x.EmpleadoId == EmpleadoId);
+        var exento = p.Empleados.Single(x => x.EmpleadoId == 11);
+
+        conRenta.MontoDecimo.Should().Be(416.67m);
+        conRenta.Isr.Should().Be(20.19m);
+        conRenta.NetoPago.Should().BeGreaterThan(0m);
+        exento.MontoDecimo.Should().Be(216.67m);
+        exento.Isr.Should().Be(0m);
+    }
+
+    [Theory]
+    [InlineData("2026-04-01", "2026-04-15", "0")]     // antes del período
+    [InlineData("2026-04-16", "2026-04-30", "1")]     // entera dentro
+    [InlineData("2026-04-01", "2026-04-30", "0.5")]   // 15 de 30 días
+    [InlineData("2026-08-16", "2026-08-31", "0")]     // después del período
+    public void LaParteDeUnaPlanillaSaleDeSusDiasDentroDelPeriodo(string desde, string hasta, string esperada)
+    {
+        DecimoCalculationService.ParteDentroDelPeriodo(DateTime.Parse(desde), DateTime.Parse(hasta), DesdeAgo, HastaAgo)
+            .Should().Be(decimal.Parse(esperada, System.Globalization.CultureInfo.InvariantCulture));
     }
 
     [Fact]
@@ -199,6 +290,20 @@ public class DecimoCalculationServiceTests
             => Task.FromResult<PayrollTaxConfigDto?>(null);
         public Task<List<TaxBracketDto>> GetTaxBracketsAsync(int companyId, int year)
             => Task.FromResult(new List<TaxBracketDto>());
+    }
+
+    /// <summary>Tramos del art. 700 del Código Fiscal (renta anual).</summary>
+    private class ConfigConIsr : IPayrollConfigProvider
+    {
+        public Task<PayrollTaxConfigDto?> GetTaxConfigAsync(int companyId, DateTime effectiveDate)
+            => Task.FromResult<PayrollTaxConfigDto?>(null);
+        public Task<List<TaxBracketDto>> GetTaxBracketsAsync(int companyId, int year)
+            => Task.FromResult(new List<TaxBracketDto>
+            {
+                new(1, TenantId, year, 1, "Exento", 0m, 11_000m, 0m, 0m),
+                new(2, TenantId, year, 2, "15 %", 11_000m, 50_000m, 15m, 0m),
+                new(3, TenantId, year, 3, "25 %", 50_000m, null, 25m, 5_850m),
+            });
     }
 
     private class TenantFijo : ITenantContext
