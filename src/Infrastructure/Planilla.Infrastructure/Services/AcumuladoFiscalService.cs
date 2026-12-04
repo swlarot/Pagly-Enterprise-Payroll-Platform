@@ -163,6 +163,7 @@ public class AcumuladoFiscalService : IAcumuladoFiscalService
             .Where(d => d.EmpleadoId == empleadoId
                      && d.PayrollHeader!.PeriodStartDate >= inicio
                      && d.PayrollHeader.PeriodStartDate < fin
+                     && d.PayrollHeader.TipoPlanilla != TipoPlanilla.SinDeducciones
                      && (d.PayrollHeader.Status == PayrollStatus.Approved || d.PayrollHeader.Status == PayrollStatus.Paid))
             .Select(d => d.PayrollHeader!.PeriodStartDate.Month)
             .Distinct()
@@ -413,7 +414,10 @@ public class AcumuladoFiscalService : IAcumuladoFiscalService
             // fecha de pago la elige cada empresa y no define nada.
             .Where(d => d.EmpleadoId == empleadoId
                      && d.PayrollHeader!.PeriodEndDate.Year == anio
-                     && d.PayrollHeader.Status != PayrollStatus.Cancelled);
+                     && d.PayrollHeader.Status != PayrollStatus.Cancelled
+                     // Lo pagado en planillas «Sin deducciones» no es renta declarada:
+                     // no entra al acumulado, ni cuenta como período, ni sale en la ficha.
+                     && d.PayrollHeader.TipoPlanilla != TipoPlanilla.SinDeducciones);
 
         if (excluirPayrollHeaderId.HasValue)
             query = query.Where(d => d.PayrollHeaderId != excluirPayrollHeaderId.Value);
