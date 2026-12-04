@@ -131,10 +131,12 @@ public class ApplicationDbContext : IdentityDbContext<AppUser>
         // Configuración de índices para entidades críticas
         modelBuilder.Entity<Empleado>(entity =>
         {
-            // Índice único en número de identificación
-            entity.HasIndex(e => e.NumeroIdentificacion)
+            // Cédula única dentro de cada empresa (una persona puede trabajar en dos
+            // empresas), contando solo fichas no borradas para permitir el reingreso.
+            entity.HasIndex(e => new { e.TenantId, e.NumeroIdentificacion })
                 .IsUnique()
-                .HasDatabaseName("IX_Empleado_NumeroIdentificacion");
+                .HasFilter("\"IsDeleted\" = false")
+                .HasDatabaseName("IX_Empleado_Tenant_NumeroIdentificacion");
 
             // Índice en TenantId para queries frecuentes
             entity.HasIndex(e => e.TenantId)

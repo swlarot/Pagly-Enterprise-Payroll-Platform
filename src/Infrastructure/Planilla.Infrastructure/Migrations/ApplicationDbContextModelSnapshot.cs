@@ -1462,10 +1462,6 @@ namespace Vorluno.Planilla.Infrastructure.Migrations
 
                     b.HasIndex("HorarioLaboralId");
 
-                    b.HasIndex("NumeroIdentificacion")
-                        .IsUnique()
-                        .HasDatabaseName("IX_Empleado_NumeroIdentificacion");
-
                     b.HasIndex("PosicionId");
 
                     b.HasIndex("TenantId")
@@ -1483,6 +1479,11 @@ namespace Vorluno.Planilla.Infrastructure.Migrations
 
                     b.HasIndex("TenantId", "EstaActivo")
                         .HasDatabaseName("IX_Empleado_TenantId_EstaActivo");
+
+                    b.HasIndex("TenantId", "NumeroIdentificacion")
+                        .IsUnique()
+                        .HasDatabaseName("IX_Empleado_Tenant_NumeroIdentificacion")
+                        .HasFilter("\"IsDeleted\" = false");
 
                     b.ToTable("Empleados");
                 });
