@@ -36,6 +36,10 @@ const ReportesPage = () => {
     const [selComprobantes, setSelComprobantes] = useState('');
     const [selMes, setSelMes] = useState(new Date().getMonth() + 1);
     const [selAnio, setSelAnio] = useState(CURRENT_YEAR);
+    // Reporte mensual: con descuentos (lo que se declara) o el reporte aparte sin deducciones.
+    const [mensualSinDed, setMensualSinDed] = useState(false);
+    const mensualQuery = `mes=${selMes}&anio=${selAnio}${mensualSinDed ? '&sinDeducciones=true' : ''}`;
+    const mensualNombre = mensualSinDed ? 'PagosSinDeducciones' : 'Mensual';
 
     const [loading, setLoading] = useState(false);
     const [modalOpen, setModalOpen] = useState(false);
@@ -92,8 +96,8 @@ const ReportesPage = () => {
                 url = `/api/reportes/acreedores/${selAcreedores}`;
                 titulo = 'Reporte de Acreedores';
             } else if (tipo === 'mensual') {
-                url = `/api/reportes/mensual?mes=${selMes}&anio=${selAnio}`;
-                titulo = `Reporte Mensual — ${MESES.find(m => m.value === selMes)?.label} ${selAnio}`;
+                url = `/api/reportes/mensual?${mensualQuery}`;
+                titulo = `${mensualSinDed ? 'Pagos sin deducciones' : 'Reporte Mensual'} — ${MESES.find(m => m.value === selMes)?.label} ${selAnio}`;
             }
             const data = await api.get(url);
             setReporteData(data);
@@ -105,7 +109,7 @@ const ReportesPage = () => {
             const selKey = tipo === 'planilla-regular' ? selPlanillaRegular
                 : tipo === 'sip' ? `${sipMes}-${sipAnio}`
                 : tipo === 'acreedores' ? selAcreedores
-                : `${selMes}-${selAnio}`;
+                : `${selMes}-${selAnio}-${mensualSinDed}`;
             const dataEmpty = !((data.empleados?.length > 0) || (data.acreedores?.length > 0));
             setEmptySelections(prev => ({ ...prev, [tipo]: dataEmpty ? selKey : null }));
         } catch (error) {
@@ -132,8 +136,8 @@ const ReportesPage = () => {
                 url = `/api/reportes/acreedores/${selAcreedores}/excel`;
                 filename = `Acreedores_${selAcreedores}_${fecha}.xlsx`;
             } else if (tipo === 'mensual') {
-                url = `/api/reportes/mensual/excel?mes=${selMes}&anio=${selAnio}`;
-                filename = `Mensual_${selMes}_${selAnio}_${fecha}.xlsx`;
+                url = `/api/reportes/mensual/excel?${mensualQuery}`;
+                filename = `${mensualNombre}_${selMes}_${selAnio}_${fecha}.xlsx`;
             }
             await api.download(url, filename);
             toast.success('Excel descargado correctamente');
@@ -169,8 +173,8 @@ const ReportesPage = () => {
                 url = `/api/reportes/comprobantes/${selComprobantes}/pdf-compacto`;
                 filename = `Comprobantes_Banco_${selComprobantes}_${fecha}.pdf`;
             } else if (tipo === 'mensual') {
-                url = `/api/reportes/mensual/pdf?mes=${selMes}&anio=${selAnio}`;
-                filename = `Mensual_${selMes}_${selAnio}_${fecha}.pdf`;
+                url = `/api/reportes/mensual/pdf?${mensualQuery}`;
+                filename = `${mensualNombre}_${selMes}_${selAnio}_${fecha}.pdf`;
             }
             await api.download(url, filename);
             toast.success('PDF descargado correctamente');
@@ -457,6 +461,9 @@ const ReportesPage = () => {
 
         // Mensual
         if (modalType === 'mensual') {
+            // En el reporte aparte no hay CSS, SE ni ISR: esas columnas no se enseñan.
+            const sinDed = !!reporteData.esSinDeducciones;
+            const columnas = sinDed ? 9 : 12;
             return (
                 <div className="space-y-4">
                     {/* Períodos incluidos */}
@@ -474,9 +481,11 @@ const ReportesPage = () => {
                                     <th className="px-3 py-2 text-left font-medium text-gray-500 uppercase">Cédula</th>
                                     <th className="px-3 py-2 text-left font-medium text-gray-500 uppercase">Nombre</th>
                                     <th className="px-3 py-2 text-right font-medium text-gray-500 uppercase">Total Bruto</th>
+                                    {!sinDed && (<>
                                     <th className="px-3 py-2 text-right font-medium text-gray-500 uppercase">Total CSS</th>
                                     <th className="px-3 py-2 text-right font-medium text-gray-500 uppercase">Total SE</th>
                                     <th className="px-3 py-2 text-right font-medium text-gray-500 uppercase">Total ISR</th>
+                                    </>)}
                                     <th className="px-3 py-2 text-right font-medium text-gray-500 uppercase">Acreed.</th>
                                     <th className="px-3 py-2 text-right font-medium text-gray-500 uppercase">P.Alim</th>
                                     <th className="px-3 py-2 text-right font-medium text-gray-500 uppercase">Embar.</th>
@@ -491,9 +500,11 @@ const ReportesPage = () => {
                                         <td className="px-3 py-2 text-gray-300">{emp.cedula}</td>
                                         <td className="px-3 py-2 text-gray-300">{emp.nombreCompleto}</td>
                                         <td className="px-3 py-2 text-right font-mono text-gray-100">{formatCurrency(emp.totalBruto)}</td>
+                                        {!sinDed && (<>
                                         <td className="px-3 py-2 text-right font-mono text-gray-300">{formatCurrency(emp.totalCss)}</td>
                                         <td className="px-3 py-2 text-right font-mono text-gray-300">{formatCurrency(emp.totalSe)}</td>
                                         <td className="px-3 py-2 text-right font-mono text-gray-300">{formatCurrency(emp.totalIsr)}</td>
+                                        </>)}
                                         <td className="px-3 py-2 text-right font-mono text-gray-300">{formatCurrency(emp.totalAcreedores)}</td>
                                         <td className="px-3 py-2 text-right font-mono text-gray-300">{formatCurrency(emp.totalPensionAlimenticia)}</td>
                                         <td className="px-3 py-2 text-right font-mono text-gray-300">{formatCurrency(emp.totalEmbargos)}</td>
@@ -504,8 +515,8 @@ const ReportesPage = () => {
                                 ))}
                                 {reporteData.empleados?.length === 0 && (
                                     <tr>
-                                        <td colSpan="12" className="px-3 py-8 text-center text-gray-500">
-                                            No hay planillas calculadas para {MESES.find(m => m.value === selMes)?.label} {selAnio}
+                                        <td colSpan={columnas} className="px-3 py-8 text-center text-gray-500">
+                                            {sinDed ? 'No hay planillas sin deducciones' : 'No hay planillas con descuentos'} calculadas para {MESES.find(m => m.value === selMes)?.label} {selAnio}
                                         </td>
                                     </tr>
                                 )}
@@ -515,9 +526,11 @@ const ReportesPage = () => {
                                             TOTALES ({reporteData.totales?.totalEmpleados} empleados)
                                         </td>
                                         <td className="px-3 py-2 text-right font-mono text-amber-400">{formatCurrency(reporteData.totales?.granTotalBruto)}</td>
+                                        {!sinDed && (<>
                                         <td className="px-3 py-2 text-right font-mono text-amber-400">{formatCurrency(reporteData.totales?.granTotalCss)}</td>
                                         <td className="px-3 py-2 text-right font-mono text-amber-400">{formatCurrency(reporteData.totales?.granTotalSe)}</td>
                                         <td className="px-3 py-2 text-right font-mono text-amber-400">{formatCurrency(reporteData.totales?.granTotalIsr)}</td>
+                                        </>)}
                                         <td className="px-3 py-2 text-right font-mono text-amber-400">{formatCurrency(reporteData.totales?.granTotalAcreedores)}</td>
                                         <td className="px-3 py-2 text-right font-mono text-amber-400">{formatCurrency(reporteData.totales?.granTotalPensionAlimenticia)}</td>
                                         <td className="px-3 py-2 text-right font-mono text-amber-400">{formatCurrency(reporteData.totales?.granTotalEmbargos)}</td>
@@ -549,7 +562,7 @@ const ReportesPage = () => {
     const regularVacia    = emptySelections['planilla-regular'] === selPlanillaRegular && !!selPlanillaRegular;
     const sipVacio        = emptySelections['sip'] === `${sipMes}-${sipAnio}`;
     const acreedoresVacio = emptySelections['acreedores'] === selAcreedores && !!selAcreedores;
-    const mensualVacio    = emptySelections['mensual'] === `${selMes}-${selAnio}`;
+    const mensualVacio    = emptySelections['mensual'] === `${selMes}-${selAnio}-${mensualSinDed}`;
 
     const AccionBtn = ({ onClick, disabled, colorClass, icon, label }) => (
         <button
@@ -602,7 +615,7 @@ const ReportesPage = () => {
                         </svg>
                     </div>
                     <h3 className="text-base font-bold text-gray-100 font-display mb-1">SIPE — CSS mensual</h3>
-                    <p className="text-sm text-gray-500 mb-4 leading-relaxed">Lo que se declara a la CSS por el mes: todas las planillas aprobadas del período, el décimo pagado y la parte cotizable de las liquidaciones, con base, CSS, SE y riesgo profesional</p>
+                    <p className="text-sm text-gray-500 mb-4 leading-relaxed">Lo que se declara a la CSS por el mes: las planillas aprobadas con descuentos (sin las «Sin deducciones»), el décimo pagado y la parte cotizable de las liquidaciones, con base, CSS, SE y riesgo profesional</p>
                     <div className="flex gap-3 mb-4">
                         <div className="flex-1">
                             <label htmlFor="sipe-mes" className="block text-xs text-gray-500 mb-1">Mes</label>
@@ -670,7 +683,26 @@ const ReportesPage = () => {
                         </div>
                         <div className="flex-1 min-w-0">
                             <h3 className="text-base font-bold text-gray-100 font-display mb-1">Reporte Mensual</h3>
-                            <p className="text-sm text-gray-500 mb-4 leading-relaxed">Consolida todas las planillas del mes seleccionado: suma brutos, deducciones CSS/SE/ISR, acreedores y neto por empleado</p>
+                            <p className="text-sm text-gray-500 mb-3 leading-relaxed">Consolida las planillas del mes por empleado: brutos, deducciones, acreedores y neto</p>
+                            <div role="radiogroup" aria-label="Qué planillas incluir" className="inline-flex p-1 mb-2 bg-navy-800 border border-navy-700 rounded-lg">
+                                {[{ v: false, t: 'Con descuentos' }, { v: true, t: 'Sin descuentos' }].map(o => (
+                                    <button
+                                        key={o.t}
+                                        type="button"
+                                        role="radio"
+                                        aria-checked={mensualSinDed === o.v}
+                                        onClick={() => setMensualSinDed(o.v)}
+                                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${mensualSinDed === o.v ? 'bg-purple-600 text-white' : 'text-gray-400 hover:text-gray-200'}`}
+                                    >
+                                        {o.t}
+                                    </button>
+                                ))}
+                            </div>
+                            <p className="text-xs text-gray-500 mb-4">
+                                {mensualSinDed
+                                    ? 'Solo las planillas «Sin deducciones»: lo pagado sin CSS, SE ni ISR. No va al SIPE ni a la renta del año.'
+                                    : 'Solo las planillas con descuentos de ley: lo que se declara (SIPE y renta).'}
+                            </p>
                             <div className="flex flex-wrap items-end gap-4">
                                 {/* Selectores mes + año */}
                                 <div className="flex gap-3 flex-1 min-w-[12rem]">

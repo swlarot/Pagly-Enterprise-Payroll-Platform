@@ -420,10 +420,10 @@ public class ExportacionService
             return Array.Empty<byte>();
 
         using var workbook = new XLWorkbook();
-        var ws = workbook.Worksheets.Add("Reporte Mensual");
+        var ws = workbook.Worksheets.Add(reporte.EsSinDeducciones ? "Pagos sin deducciones" : "Reporte Mensual");
 
         const int cols = 12;
-        AplicarEstiloEncabezado(ws, $"REPORTE MENSUAL — {reporte.NombreMes} {reporte.Anio}", reporte.NombreEmpresa, reporte.Ruc, $"{reporte.NombreMes} {reporte.Anio}", cols);
+        AplicarEstiloEncabezado(ws, $"{(reporte.EsSinDeducciones ? "PAGOS SIN DEDUCCIONES" : "REPORTE MENSUAL")} — {reporte.NombreMes} {reporte.Anio}", reporte.NombreEmpresa, reporte.Ruc, $"{reporte.NombreMes} {reporte.Anio}", cols);
 
         if (reporte.PeriodosIncluidos.Any())
             ws.Cell("A6").Value = $"Planillas incluidas: {string.Join(", ", reporte.PeriodosIncluidos)}";
@@ -504,7 +504,7 @@ public class ExportacionService
                     col.Item().Height(4).Background(PdfTheme.PrimaryDark);
                     col.Item().PaddingTop(4).Text(reporte.NombreEmpresa).FontSize(14).Bold();
                     col.Item().Text($"RUC: {reporte.Ruc}").FontSize(9);
-                    col.Item().Text($"REPORTE MENSUAL — {reporte.NombreMes} {reporte.Anio}").FontSize(12).Bold();
+                    col.Item().Text($"{(reporte.EsSinDeducciones ? "PAGOS SIN DEDUCCIONES" : "REPORTE MENSUAL")} — {reporte.NombreMes} {reporte.Anio}").FontSize(12).Bold();
                     col.Item().Background("#f1f5f9").Padding(4).Row(infoRow =>
                     {
                         infoRow.RelativeItem().Text($"Período: {reporte.NombreMes} {reporte.Anio}").FontSize(8);

@@ -87,6 +87,25 @@ public class AcumuladoFiscalServiceTests
     }
 
     [Fact]
+    public async Task LoPagadoSinDeducciones__NoEntraALaRentaNiCuentaComoPeriodo()
+    {
+        // Caso real (Colegio Armonía): 777.37 de vacaciones pagados sin deducciones en
+        // enero hacían que la siguiente regular retuviera 49.22 de renta sin avisar.
+        using var db = NuevoContexto();
+        SembrarPlanilla(db, 1, new DateTime(Anio, 1, 15), bruto: 410m, css: 39.98m, isr: 0m);
+        SembrarPlanilla(db, 2, new DateTime(Anio, 1, 15), bruto: 777.37m, css: 0m, isr: 0m);
+        db.PayrollHeaders.Local.Single(p => p.Id == 2).TipoPlanilla = TipoPlanilla.SinDeducciones;
+        await db.SaveChangesAsync();
+        var servicio = new AcumuladoFiscalService(db);
+
+        var acumulado = await servicio.ObtenerAcumuladoAsync(EmpleadoId, Anio);
+        var periodo = await servicio.ObtenerNumeroPeriodoAsync(EmpleadoId, Anio);
+
+        acumulado.IngresoGravableTotal.Should().Be(410m, "solo la planilla con descuentos");
+        periodo.Should().Be(2, "la planilla sin deducciones no es un período de renta");
+    }
+
+    [Fact]
     public async Task ConPlanillasDelAnio__SumaBrutoMenosSeguroSocialYElIsrRetenido()
     {
         using var db = NuevoContexto();

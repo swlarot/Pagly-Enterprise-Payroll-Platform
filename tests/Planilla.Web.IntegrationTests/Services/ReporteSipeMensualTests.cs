@@ -60,6 +60,33 @@ public class ReporteSipeMensualTests
     }
 
     [Fact]
+    public async Task LasPlanillasSinDeducciones__NoVanAlSipe_YTienenSuReporteMensualAparte()
+    {
+        // Caso real (Colegio Armonía): cada quincena hay una regular con descuentos
+        // y una «sin deducciones». A la CSS y al reporte con descuentos solo va la
+        // regular; la otra sale en su propio reporte.
+        var (db, servicio) = Nuevo();
+        db.Empleados.AddRange(Emp(1), Emp(2));
+        Planilla(db, 1, new(2026, 4, 1), PayrollStatus.Approved, (1, 500m, 0m), (2, 600m, 0m));
+        Planilla(db, 2, new(2026, 4, 1), PayrollStatus.Approved, (1, 422.50m, 0m));
+        db.PayrollHeaders.Local.Single(p => p.Id == 2).TipoPlanilla = TipoPlanilla.SinDeducciones;
+        await db.SaveChangesAsync();
+
+        var sipe = await servicio.GenerarReporteSipMensual(4, 2026);
+        sipe.Empleados.Single(e => e.Cedula == "8-1-1").SalarioBruto.Should().Be(500m, "lo pagado sin deducciones no cotiza");
+
+        var conDescuentos = await servicio.GenerarReporteMensual(4, 2026);
+        conDescuentos.EsSinDeducciones.Should().BeFalse();
+        conDescuentos.PeriodosIncluidos.Should().Equal("2026-001");
+        conDescuentos.Totales.GranTotalBruto.Should().Be(1_100m);
+
+        var aparte = await servicio.GenerarReporteMensual(4, 2026, sinDeducciones: true);
+        aparte.EsSinDeducciones.Should().BeTrue();
+        aparte.PeriodosIncluidos.Should().Equal("2026-002");
+        aparte.Empleados.Should().ContainSingle().Which.TotalBruto.Should().Be(422.50m);
+    }
+
+    [Fact]
     public async Task SoloEntranPlanillasAprobadasOPagadasDelMes__PorPeriodoTrabajado()
     {
         var (db, servicio) = Nuevo();

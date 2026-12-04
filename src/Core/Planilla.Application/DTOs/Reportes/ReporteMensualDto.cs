@@ -10,7 +10,11 @@ public record ReporteMensualDto(
     int Mes, int Anio, string NombreMes,
     List<string> PeriodosIncluidos,
     List<EmpleadoMensualItem> Empleados,
-    TotalesMensual Totales
+    TotalesMensual Totales,
+    // true = reporte aparte con las planillas «Sin deducciones» (lo que se paga
+    // sin CSS, SE ni ISR). Esas planillas no van en el reporte con descuentos,
+    // ni en el SIPE, ni en la renta del año.
+    bool EsSinDeducciones = false
 );
 
 public record EmpleadoMensualItem(

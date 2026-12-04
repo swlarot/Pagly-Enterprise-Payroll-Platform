@@ -119,7 +119,7 @@ public class ReportesController : ControllerBase
     /// Agrega todas las planillas calculadas/aprobadas del mes especificado.
     /// </summary>
     [HttpGet("mensual")]
-    public async Task<IActionResult> GetMensual([FromQuery] int mes, [FromQuery] int anio)
+    public async Task<IActionResult> GetMensual([FromQuery] int mes, [FromQuery] int anio, [FromQuery] bool sinDeducciones = false)
     {
         try
         {
@@ -128,7 +128,7 @@ public class ReportesController : ControllerBase
             if (anio < 2000 || anio > 2100)
                 return BadRequest(new { message = "El año especificado no es válido." });
 
-            var reporte = await _reportesService.GenerarReporteMensual(mes, anio);
+            var reporte = await _reportesService.GenerarReporteMensual(mes, anio, sinDeducciones);
             return Ok(reporte);
         }
         catch (Exception ex)
@@ -140,18 +140,18 @@ public class ReportesController : ControllerBase
     /// <summary>Exporta el reporte Mensual a Excel.</summary>
     [HttpGet("mensual/excel")]
     [PlanLimits(PlanLimitType.ExportExcel)]
-    public async Task<IActionResult> ExportarMensualExcel([FromQuery] int mes, [FromQuery] int anio)
+    public async Task<IActionResult> ExportarMensualExcel([FromQuery] int mes, [FromQuery] int anio, [FromQuery] bool sinDeducciones = false)
     {
         try
         {
             if (mes < 1 || mes > 12)
                 return BadRequest(new { message = "El mes debe estar entre 1 y 12." });
 
-            var reporte = await _reportesService.GenerarReporteMensual(mes, anio);
+            var reporte = await _reportesService.GenerarReporteMensual(mes, anio, sinDeducciones);
             var bytes = _exportacionService.ExportarExcelMensual(reporte);
             if (bytes.Length == 0)
                 return BadRequest(new { message = "No hay datos para exportar." });
-            var fileName = $"ReporteMensual_{mes:D2}_{anio}_{DateTimeHelper.NowPanama():yyyyMMdd_HHmmss}.xlsx";
+            var fileName = $"{(sinDeducciones ? "PagosSinDeducciones" : "ReporteMensual")}_{mes:D2}_{anio}_{DateTimeHelper.NowPanama():yyyyMMdd_HHmmss}.xlsx";
             return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", fileName);
         }
         catch (Exception ex)
@@ -163,18 +163,18 @@ public class ReportesController : ControllerBase
     /// <summary>Exporta el reporte Mensual a PDF.</summary>
     [HttpGet("mensual/pdf")]
     [PlanLimits(PlanLimitType.ExportPdf)]
-    public async Task<IActionResult> ExportarMensualPdf([FromQuery] int mes, [FromQuery] int anio)
+    public async Task<IActionResult> ExportarMensualPdf([FromQuery] int mes, [FromQuery] int anio, [FromQuery] bool sinDeducciones = false)
     {
         try
         {
             if (mes < 1 || mes > 12)
                 return BadRequest(new { message = "El mes debe estar entre 1 y 12." });
 
-            var reporte = await _reportesService.GenerarReporteMensual(mes, anio);
+            var reporte = await _reportesService.GenerarReporteMensual(mes, anio, sinDeducciones);
             var bytes = _exportacionService.ExportarPdfMensual(reporte);
             if (bytes.Length == 0)
                 return BadRequest(new { message = "No hay datos para exportar." });
-            var fileName = $"ReporteMensual_{mes:D2}_{anio}_{DateTimeHelper.NowPanama():yyyyMMdd_HHmmss}.pdf";
+            var fileName = $"{(sinDeducciones ? "PagosSinDeducciones" : "ReporteMensual")}_{mes:D2}_{anio}_{DateTimeHelper.NowPanama():yyyyMMdd_HHmmss}.pdf";
             return File(bytes, "application/pdf", fileName);
         }
         catch (Exception ex)

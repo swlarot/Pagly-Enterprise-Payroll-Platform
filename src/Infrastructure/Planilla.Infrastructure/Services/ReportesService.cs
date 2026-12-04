@@ -151,9 +151,15 @@ public class ReportesService
     }
 
     /// <summary>Reporte 2: Mensual — consolida todas las planillas del mes</summary>
-    public async Task<ReporteMensualDto> GenerarReporteMensual(int mes, int anio)
+    /// <summary>
+    /// Reporte mensual. Con <paramref name="sinDeducciones"/> en false trae solo las
+    /// planillas con descuentos legales (lo que se declara); en true, el reporte
+    /// aparte de las planillas «Sin deducciones». Nunca se mezclan.
+    /// </summary>
+    public async Task<ReporteMensualDto> GenerarReporteMensual(int mes, int anio, bool sinDeducciones = false)
     {
         var tenantId = _tenantContext.TenantId;
+        var tipo = sinDeducciones ? TipoPlanilla.SinDeducciones : TipoPlanilla.Regular;
 
         // SEGURIDAD CRÍTICA: Filtrar por TenantId para aislar datos entre tenants
         // DEV-112: Proyección directa en BD — evita cargar entidades completas en memoria
@@ -161,6 +167,7 @@ public class ReportesService
 
         var periodosIncluidos = await _context.PayrollHeaders
             .Where(p => p.TenantId == tenantId
+                && p.TipoPlanilla == tipo
                 && p.PeriodStartDate.Month == mes
                 && p.PeriodStartDate.Year == anio
                 && p.Status >= PayrollStatus.Calculated)
@@ -171,6 +178,7 @@ public class ReportesService
         // Proyección plana directa sobre PayrollDetails — sin Include de entidades completas
         var rows = await _context.PayrollHeaders
             .Where(p => p.TenantId == tenantId
+                && p.TipoPlanilla == tipo
                 && p.PeriodStartDate.Month == mes
                 && p.PeriodStartDate.Year == anio
                 && p.Status >= PayrollStatus.Calculated)
@@ -239,7 +247,8 @@ public class ReportesService
             mes, anio,
             mes >= 1 && mes <= 12 ? nombresDesMeses[mes] : mes.ToString(),
             periodosIncluidos,
-            empleados, totales
+            empleados, totales,
+            sinDeducciones
         );
     }
 
@@ -423,10 +432,12 @@ public class ReportesService
         }
         var fuentes = new List<string>();
 
-        // Planillas del mes (período trabajado), aprobadas o pagadas.
+        // Planillas del mes (período trabajado), aprobadas o pagadas. Las «Sin
+        // deducciones» no cotizan: no van a la CSS (tienen su reporte aparte).
         var planillas = await _context.PayrollHeaders
             .AsNoTracking()
             .Where(p => p.TenantId == tenantId
+                     && p.TipoPlanilla != TipoPlanilla.SinDeducciones
                      && p.PeriodStartDate >= inicio && p.PeriodStartDate < fin
                      && (p.Status == PayrollStatus.Approved || p.Status == PayrollStatus.Paid))
             .OrderBy(p => p.PeriodStartDate)
